@@ -1,0 +1,9 @@
+# Architecture
+
+Side Panelが現在タブへの検査開始、表示、保存、出力を担当します。検査時だけ`inspector.js`を注入し、content contextでaxe-coreと独自ルールを実行します。結果は型付きメッセージ相当のオブジェクトとしてSide Panelへ返します。
+
+独自ルールはカテゴリごとの純粋に近いモジュールへ分離しました。対象要素は再特定可能なCSSセレクターと、1,000文字に制限したHTML断片で表します。ハイライトは固有ID・クラスを使い、解除時に追加DOMとstyleを削除します。
+
+W3C送信前にはDOMParserで複製HTMLを作り、フォーム値、hidden、コメント、nonce、CSRF候補などを設定に従って除去します。初期設定では確認ダイアログに送信文字数と削除数を表示します。受信文字列は`textContent`で描画し、`innerHTML`へ渡しません。
+
+Manifestは常時権限をW3C公式Validatorに限定し、セルフホスト先や配信HTML取得はoptional host permissionの対象です。配信HTMLモードで取得できない場合は、サイトアクセス許可、CORS、認証状態を示すエラーを表示します。

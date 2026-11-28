@@ -1,0 +1,4 @@
+dist/
+dist-arc/
+node_modules/
+coverage/

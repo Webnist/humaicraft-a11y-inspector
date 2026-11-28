@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Humaicraft A11y Inspector</title>
+    <style>
+      :root {
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        color: #172033;
+      }
+      body {
+        width: 280px;
+        margin: 0;
+        padding: 16px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 17px;
+      }
+      p {
+        margin: 8px 0;
+      }
+      button {
+        width: 100%;
+        border: 1px solid #155eef;
+        border-radius: 6px;
+        background: #155eef;
+        color: #fff;
+        padding: 9px;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid #84adff;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Humaicraft A11y Inspector</h1>
+    <p>現在のページを対象に、専用の検査タブを開きます。</p>
+    <button id="open-inspector" type="button">検査画面を開く</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <script type="module" src="./launcher.ts"></script>
+  </body>
+</html>

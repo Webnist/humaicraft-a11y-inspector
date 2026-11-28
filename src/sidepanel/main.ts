@@ -1,0 +1,698 @@
+import './styles/main.css';
+import type { AuditCategory, AuditResult, PageAudit } from '../types/audit';
+import type { ValidatorRun, ValidatorTarget } from '../types/validator';
+import type { FocusRecord, ManualAutomationResult } from '../types/manual';
+import { permissionPattern, SEVERITY_LABELS, unsupportedPageReason } from '../shared/constants';
+import { sanitizeHtml } from '../content/sanitizer';
+import { loadSettings, saveSettings, type Settings } from '../storage/settings';
+import { validateHtml } from '../validator/client';
+import { auditToCsv, reportFileName, UTF8_BOM } from '../report/csv';
+import { download } from '../report/download';
+const CATEGORY_LABELS: Record<AuditCategory, string> = {
+  accessibility: 'アクセシビリティ',
+  html: 'HTML',
+  heading: '見出し',
+  landmark: 'ランドマーク',
+  image: '画像',
+  link: 'リンク',
+  form: 'フォーム',
+  interactive: '操作要素',
+  performance: 'パフォーマンス',
+  manual: '手動確認',
+};
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+let tabId: number | undefined;
+let page: PageAudit | null = null;
+let validator: ValidatorRun[] = [];
+let settings: Settings;
+const requestedTargetTabId = Number(new URLSearchParams(location.search).get('targetTabId'));
+const fixedTarget = Number.isInteger(requestedTargetTabId) && requestedTargetTabId > 0;
+let windowId: number | undefined;
+let focusRecording = false;
+const manualItems = [
+  'Tabキーですべての操作要素へ移動できる',
+  'フォーカス順が視覚順と一致している',
+  'フォーカスインジケーターが十分に見える',
+  'フォーカスが画面外へ移動しない',
+  'モーダル内でフォーカスが適切に管理される',
+  'Escキーでモーダルを閉じられる',
+  '200%拡大で情報や操作が欠落しない',
+  '320 CSS px相当で横スクロールが発生しない',
+  '文字間隔変更で情報が欠落しない',
+  '色だけで情報を伝えていない',
+  'リンクだけを読んでも目的が分かる',
+  '読み上げ順が視覚的な順序と一致する',
+  '動画に字幕がある',
+  '音声に代替手段がある',
+  '自動再生を停止できる',
+  '動きやアニメーションを停止できる',
+  'エラーメッセージが具体的',
+  '入力エラー箇所へフォーカスできる',
+  'タイムアウト前に警告がある',
+  'ドラッグ操作に代替操作がある',
+];
+function text<K extends keyof HTMLElementTagNameMap>(tag: K, value: string, className?: string) {
+  const el = document.createElement(tag);
+  el.textContent = value;
+  if (className) el.className = className;
+  return el;
+}
+function setStatus(value: string) {
+  $('status').textContent = value;
+}
+function setBusy(value: boolean) {
+  for (const id of ['audit', 'validate']) $(id).toggleAttribute('disabled', value);
+  document.body.setAttribute('aria-busy', String(value));
+}
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+async function activeTab() {
+  const tab = fixedTarget
+    ? await chrome.tabs.get(requestedTargetTabId).catch(() => undefined)
+    : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (!tab) throw new Error('現在のタブを取得できません。');
+  tabId = tab.id;
+  $('page-title').textContent = tab.title || '(タイトルなし)';
+  $('page-url').textContent = tab.url || '';
+  return tab;
+}
+async function send(message: object) {
+  if (tabId === undefined) throw new Error('現在のタブを取得できません。');
+  return chrome.tabs.sendMessage(tabId, message);
+}
+async function sendToInspector(message: object, missingMessage: string) {
+  if (!page) {
+    setStatus('先にページを検査してください。');
+    return undefined;
+  }
+  try {
+    return await send(message);
+  } catch {
+    page = null;
+    setStatus(missingMessage);
+    return undefined;
+  }
+}
+async function ensurePagePermission(url: string | undefined) {
+  if (!url) throw new Error('ページURLを取得できません。拡張機能アイコンから開き直してください。');
+  const origin = permissionPattern(url);
+  if (!origin) return;
+  const permissions = { origins: [origin] };
+  if (await chrome.permissions.contains(permissions)) return;
+  const granted = await chrome.permissions.request(permissions);
+  if (!granted) {
+    throw new Error(
+      `「${origin}」へのアクセスが許可されなかったため検査できません。もう一度検査し、Chromeの確認画面で許可してください。`,
+    );
+  }
+}
+async function ensureValidatorPermission(endpoint: string) {
+  const origin = permissionPattern(endpoint);
+  if (!origin) throw new Error('ValidatorエンドポイントのURLが正しくありません。');
+  const permissions = { origins: [origin] };
+  if (await chrome.permissions.contains(permissions)) return;
+  const granted = await chrome.permissions.request(permissions);
+  if (!granted) throw new Error(`Validator「${origin}」への通信が許可されませんでした。`);
+}
+async function runAudit() {
+  const tab = await activeTab();
+  const unsupported = unsupportedPageReason(tab.url);
+  if (unsupported) throw new Error(unsupported);
+  await ensurePagePermission(tab.url);
+  setBusy(true);
+  setStatus('検査中です…');
+  try {
+    try {
+      // 注入済みなら再注入しない（リスナー重複とaxeの同時実行を防ぐ）
+      const loaded = await send({ type: 'WAI_PING' }).catch(() => undefined);
+      if (!loaded?.ok)
+        await chrome.scripting.executeScript({
+          target: { tabId: tabId! },
+          files: ['src/inspector.js'],
+        });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `ページを検査する権限がありません。対象ページを表示した状態で拡張機能アイコンをもう一度クリックしてください。file:// の場合は拡張機能の「ファイルのURLへのアクセスを許可する」も有効にしてください。詳細: ${detail}`,
+      );
+    }
+    const response = (await send({ type: 'WAI_AUDIT' })) as {
+      ok: boolean;
+      data?: PageAudit;
+      error?: string;
+    };
+    if (!response.ok || !response.data) throw new Error(response.error || '検査に失敗しました。');
+    page = response.data;
+    validator = [];
+    renderValidator();
+    render();
+    $('audit').textContent = '再検査';
+    setStatus(
+      `${page.results.length}件の指摘候補を検出しました。自動検査だけではWCAG準拠を保証しません。${page.notices.join(' ')}`,
+    );
+  } finally {
+    setBusy(false);
+  }
+}
+function card(result: AuditResult) {
+  const el = document.createElement('article');
+  el.className = 'card';
+  el.dataset.severity = result.severity;
+  el.append(
+    text(
+      'span',
+      `[${SEVERITY_LABELS[result.severity]}] ${CATEGORY_LABELS[result.category]}`,
+      'badge',
+    ),
+    text('h3', result.title),
+    text('p', result.description),
+  );
+  if (result.selector) el.append(text('code', result.selector));
+  if (result.html) el.append(text('pre', result.html));
+  if (result.wcag?.length) el.append(text('p', `WCAG ${result.wcag.join(' / ')}`));
+  if (result.documentationUrl) {
+    const link = text('a', '解説（英語・Deque University）');
+    link.href = result.documentationUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    el.append(link);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  if (result.selector) {
+    const show = text('button', '対象を表示');
+    show.type = 'button';
+    show.addEventListener('click', () => void showTarget(result.selector!, result.title));
+    actions.append(show);
+  }
+  if (result.html) {
+    const copy = text('button', 'HTMLをコピー');
+    copy.type = 'button';
+    copy.addEventListener('click', () => {
+      navigator.clipboard
+        .writeText(result.html ?? '')
+        .then(() => {
+          copy.textContent = 'コピーしました';
+          setStatus('HTMLをクリップボードへコピーしました。');
+          setTimeout(() => (copy.textContent = 'HTMLをコピー'), 2000);
+        })
+        .catch((error) => setStatus(`コピーできませんでした: ${errorText(error)}`));
+    });
+    actions.append(copy);
+  }
+  el.append(actions);
+  return el;
+}
+async function showTarget(selector: string, title: string) {
+  const response = (await sendToInspector(
+    { type: 'WAI_HIGHLIGHT', selector, title },
+    'ページが移動または再読み込みされました。もう一度「ページを検査」を実行してください。',
+  )) as { ok?: boolean } | undefined;
+  if (response && !response.ok)
+    setStatus(
+      '対象要素が見つかりません。iframe内・Shadow DOM内の要素か、ページが変化した可能性があります。',
+    );
+}
+function filtered(
+  results: AuditResult[],
+  { severity, query, category }: { severity: string; query: string; category?: string },
+) {
+  const q = query.toLowerCase();
+  return results.filter(
+    (r) =>
+      (!severity || r.severity === severity) &&
+      (!category || r.category === category) &&
+      (!q || `${r.title} ${r.description} ${r.ruleId} ${r.selector}`.toLowerCase().includes(q)),
+  );
+}
+function emptyMessage(value: string) {
+  return text('p', value, 'empty');
+}
+function structureItem(label: string, selector: string, indent = 0) {
+  const li = document.createElement('li');
+  li.style.marginInlineStart = `${indent}px`;
+  const button = text('button', label, 'link-button');
+  button.type = 'button';
+  button.addEventListener('click', () => void showTarget(selector, label));
+  li.append(button);
+  return li;
+}
+function render() {
+  if (!page) return;
+  const axe = page.results.filter((r) => r.category === 'accessibility');
+  const visibleAxe = filtered(axe, {
+    severity: $<HTMLSelectElement>('severity').value,
+    query: $<HTMLInputElement>('search').value,
+  });
+  $('summary').textContent =
+    `指摘候補 ${axe.length}件（表示 ${visibleAxe.length}件） / 合格ルール ${page.passes}件`;
+  $('results').replaceChildren(
+    ...(visibleAxe.length ? visibleAxe.map(card) : [emptyMessage('該当する指摘はありません。')]),
+  );
+  const custom = page.results.filter((r) => r.category !== 'accessibility');
+  const categorySelect = $<HTMLSelectElement>('structure-category');
+  const selectedCategory = categorySelect.value;
+  categorySelect.replaceChildren(
+    new Option('すべて', ''),
+    ...[...new Set(custom.map((r) => r.category))].map(
+      (category) => new Option(CATEGORY_LABELS[category], category),
+    ),
+  );
+  categorySelect.value = custom.some((r) => r.category === selectedCategory)
+    ? selectedCategory
+    : '';
+  const visibleCustom = filtered(custom, {
+    severity: $<HTMLSelectElement>('structure-severity').value,
+    query: $<HTMLInputElement>('structure-search').value,
+    category: categorySelect.value,
+  });
+  $('structure-summary').textContent =
+    `独自ルールの指摘 ${custom.length}件（表示 ${visibleCustom.length}件）`;
+  $('structure-results').replaceChildren(
+    ...(visibleCustom.length
+      ? visibleCustom.map(card)
+      : [emptyMessage('該当する指摘はありません。')]),
+  );
+  $('headings').replaceChildren(
+    ...page.headings.map((h) =>
+      structureItem(`H${h.level} ${h.text}`, h.selector, (h.level - 1) * 14),
+    ),
+  );
+  $('landmarks').replaceChildren(
+    ...page.landmarks.map((l) => structureItem(`${l.role}: ${l.name || '(名前なし)'}`, l.selector)),
+  );
+  renderReport();
+}
+function renderValidator() {
+  const target = $<HTMLSelectElement>('validator-target-filter').value;
+  const type = $<HTMLSelectElement>('validator-type-filter').value;
+  const query = $<HTMLInputElement>('validator-search').value.toLowerCase();
+  const all = validator.flatMap((run) => run.messages.map((message) => ({ run, message })));
+  const visible = all.filter(
+    ({ run, message }) =>
+      (!target || run.target === target) &&
+      (!type || message.type === type) &&
+      (!query ||
+        `${message.message} ${message.explanation ?? ''} ${message.extract ?? ''}`
+          .toLowerCase()
+          .includes(query)),
+  );
+  const errors = all.filter(({ message }) => message.type === 'error').length;
+  const warnings = all.filter(({ message }) => message.type === 'warning').length;
+  const information = all.filter(({ message }) => message.type === 'info').length;
+  $('validator-summary').textContent = validator.length
+    ? `エラー ${errors}件 / 警告 ${warnings}件 / 情報 ${information}件（表示 ${visible.length}件）`
+    : '';
+  $('validator-filters').hidden = validator.length === 0;
+  $('validator-results').replaceChildren(
+    ...visible.map(({ run, message }) => {
+      const el = document.createElement('article');
+      el.className = 'validator';
+      el.append(
+        text('span', run.label, 'validator-target'),
+        text(
+          'strong',
+          `[${message.type === 'error' ? 'エラー' : message.type === 'warning' ? '警告' : '情報'}] ${message.firstLine ?? '-'}:${message.firstColumn ?? '-'}`,
+        ),
+        text('p', message.message),
+      );
+      if (message.explanation) el.append(text('p', `日本語補足: ${message.explanation}`));
+      if (message.extract) el.append(text('pre', message.extract));
+      return el;
+    }),
+  );
+  if (page) renderReport();
+}
+
+function renderReport() {
+  if (!page) return;
+  const counts = Object.keys(SEVERITY_LABELS).map(
+    (key) =>
+      [
+        SEVERITY_LABELS[key as keyof typeof SEVERITY_LABELS],
+        page!.results.filter((result) => result.severity === key).length,
+      ] as const,
+  );
+  const validatorMessages = validator.flatMap((run) => run.messages);
+  $('report-summary').replaceChildren(
+    ...[
+      ['URL', page.url],
+      ['ページタイトル', page.title],
+      ['検査日時', new Date(page.checkedAt).toLocaleString()],
+      ['axe-core', page.axeVersion],
+      ...counts,
+      ['W3Cエラー', validatorMessages.filter((message) => message.type === 'error').length],
+      ['W3C警告', validatorMessages.filter((message) => message.type === 'warning').length],
+    ].flatMap(([key, value]) => [text('dt', String(key)), text('dd', String(value))]),
+  );
+}
+
+function confirmDialog(message: string): Promise<boolean> {
+  // Side Panelではwindow.confirm()が使えない場合があるため、dialog要素で確認します。
+  const dialog = $<HTMLDialogElement>('confirm-dialog');
+  $('confirm-message').textContent = message;
+  dialog.returnValue = '';
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+    dialog.showModal();
+  });
+}
+async function runValidator() {
+  if (!page) return setStatus('先にページを検査してください。');
+  await ensureValidatorPermission(settings.validatorEndpoint);
+  const sources: { target: ValidatorTarget; label: string; html: string }[] = [];
+  if (settings.validatorMode === 'dom' || settings.validatorMode === 'both') {
+    sources.push({ target: 'dom', label: '現在のDOM', html: page.html });
+  }
+  if (settings.validatorMode === 'source' || settings.validatorMode === 'both') {
+    try {
+      const response = await fetch(page.url, { credentials: 'include' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      sources.push({ target: 'source', label: '配信HTML', html: await response.text() });
+    } catch (error) {
+      throw new Error(
+        `配信HTMLを取得できません。サイトアクセス許可、CORS、認証状態を確認してください: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  const prepared = sources.map((source) => ({
+    ...source,
+    ...sanitizeHtml(source.html, settings.sanitization),
+  }));
+  $('sanitize-preview').hidden = false;
+  $('sanitize-summary').textContent = prepared
+    .map(
+      (item) =>
+        `${item.label}: ${item.html.length.toLocaleString()}文字、削除 ${item.removed.toLocaleString()}件`,
+    )
+    .join(' / ');
+  $('sanitize-html').textContent = prepared
+    .map((item) => `===== ${item.label} =====\n${item.html.slice(0, 5000)}`)
+    .join('\n\n');
+  if (
+    settings.confirmBeforeSend &&
+    !(await confirmDialog(
+      `${prepared.map((item) => `${item.label} ${item.html.length.toLocaleString()}文字`).join(' / ')}を${new URL(settings.validatorEndpoint).host}へ個別に送信します。\n削除した項目: ${prepared.reduce((sum, item) => sum + item.removed, 0)}件\n機密情報を含むページでは送信しないでください。`,
+    ))
+  ) {
+    setStatus('W3C検査を中止しました。');
+    return;
+  }
+  setBusy(true);
+  setStatus('HTMLを検査中です…');
+  try {
+    validator = [];
+    for (const item of prepared) {
+      const response = await validateHtml(settings.validatorEndpoint, item.html);
+      const messages = [
+        ...new Map(
+          response.messages.map((message) => [
+            `${message.type}|${message.firstLine}|${message.firstColumn}|${message.message}|${message.extract}`,
+            message,
+          ]),
+        ).values(),
+      ];
+      validator.push({
+        target: item.target,
+        label: item.label,
+        characters: item.html.length,
+        removed: item.removed,
+        messages,
+      });
+    }
+    renderValidator();
+    setStatus(`W3C検査が完了しました。${validator.length}種類のHTMLを個別に検査しました。`);
+  } finally {
+    setBusy(false);
+  }
+}
+async function renderManual() {
+  const key = `manual:${page?.url || $('page-url').textContent}`;
+  const stored = (await chrome.storage.local.get(key))[key] as
+    Record<string, { status: string; memo: string }> | undefined;
+  // 全項目で同じオブジェクトを更新し、別項目の変更を上書きしないようにします。
+  const state: Record<string, { status: string; memo: string }> = { ...stored };
+  const nodes = manualItems.map((item, index) => {
+    const wrap = document.createElement('fieldset');
+    wrap.append(text('legend', item));
+    const select = document.createElement('select');
+    for (const value of ['未確認', '合格', '不合格', '対象外']) {
+      const option = text('option', value);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = stored?.[index]?.status || '未確認';
+    select.setAttribute('aria-label', `${item}の確認結果`);
+    const memo = document.createElement('input');
+    memo.placeholder = 'メモ';
+    memo.setAttribute('aria-label', `${item}のメモ`);
+    memo.value = stored?.[index]?.memo || '';
+    wrap.dataset.status = select.value;
+    const save = () => {
+      state[index] = { status: select.value, memo: memo.value };
+      wrap.dataset.status = select.value;
+      void chrome.storage.local.set({ [key]: state });
+    };
+    select.addEventListener('change', save);
+    memo.addEventListener('change', save);
+    wrap.append(select, memo);
+    return wrap;
+  });
+  $('manual-list').replaceChildren(...nodes);
+}
+function renderManualAutomation(results: ManualAutomationResult[]) {
+  $('manual-automation-results').replaceChildren(
+    ...results.map((result) => {
+      const article = document.createElement('article');
+      article.className = 'manual-result';
+      article.dataset.status = result.status;
+      article.append(
+        text(
+          'h4',
+          `${result.status === 'pass' ? '自動確認済み' : result.status === 'review' ? '要確認' : '情報'}: ${result.title}`,
+        ),
+        text('p', result.evidence),
+      );
+      if (result.selector) {
+        const button = text('button', '対象を表示');
+        button.type = 'button';
+        button.addEventListener('click', () => void showTarget(result.selector!, result.title));
+        article.append(button);
+      }
+      return article;
+    }),
+  );
+}
+async function runManualAssistant(type: 'WAI_MANUAL_AUTO' | 'WAI_TEXT_SPACING') {
+  const response = (await sendToInspector(
+    { type },
+    'ページが更新されました。もう一度「ページを検査」を実行してください。',
+  )) as { ok?: boolean; data?: ManualAutomationResult[]; error?: string } | undefined;
+  if (response && !response.ok) {
+    $('manual-assistant-status').textContent =
+      `確認に失敗しました: ${response.error ?? '不明なエラー'}`;
+    return;
+  }
+  if (response?.ok && response.data) {
+    renderManualAutomation(response.data);
+    $('manual-assistant-status').textContent =
+      `${response.data.length}項目を確認しました。要確認項目は対象を表示して手動で判断してください。`;
+  }
+}
+function setFocusRecording(value: boolean) {
+  focusRecording = value;
+  $('focus-start').toggleAttribute('disabled', value);
+  $('focus-stop').toggleAttribute('disabled', !value);
+}
+async function startFocusAssistant() {
+  const response = await sendToInspector(
+    { type: 'WAI_FOCUS_START' },
+    'ページが更新されました。もう一度検査してください。',
+  );
+  if (!response) return;
+  setFocusRecording(true);
+  $('manual-assistant-status').textContent =
+    '記録中です。対象ページへ移動し、Tabキーで操作してください。終了後に「記録を終了して表示」を押します。';
+}
+async function stopFocusAssistant() {
+  const response = (await sendToInspector(
+    { type: 'WAI_FOCUS_STOP' },
+    'ページが更新されました。もう一度検査してください。',
+  )) as { ok?: boolean; data?: FocusRecord[] } | undefined;
+  setFocusRecording(false);
+  if (!response?.ok || !response.data) return;
+  const results: ManualAutomationResult[] = response.data.map((record, index) => ({
+    id: `focus-${index}`,
+    title: `${index + 1}. ${record.name}`,
+    status: record.visible ? 'info' : 'review',
+    evidence: `${record.visible ? '画面内' : '画面外の可能性'} / ${record.indicator}`,
+    selector: record.selector,
+  }));
+  renderManualAutomation(results);
+  $('manual-assistant-status').textContent =
+    `${results.length}回のフォーカス移動を記録しました。順序とフォーカス表示を確認してください。`;
+}
+function selectTab(button: HTMLButtonElement, focus = false) {
+  document.querySelectorAll<HTMLButtonElement>('[role="tab"]').forEach((tab) => {
+    const selected = tab === button;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  });
+  document
+    .querySelectorAll<HTMLElement>('[role="tabpanel"]')
+    .forEach((panel) => (panel.hidden = panel.id !== button.getAttribute('aria-controls')));
+  if (focus) button.focus();
+  if (button.getAttribute('aria-controls') === 'manual') void renderManual();
+}
+function setupTabs() {
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  tabs.forEach((button, index) => {
+    button.addEventListener('click', () => selectTab(button));
+    // WAI-ARIA Authoring Practicesのタブパターン（自動アクティベーション）に合わせたキー操作
+    button.addEventListener('keydown', (event) => {
+      const next =
+        event.key === 'ArrowRight'
+          ? tabs[(index + 1) % tabs.length]
+          : event.key === 'ArrowLeft'
+            ? tabs[(index - 1 + tabs.length) % tabs.length]
+            : event.key === 'Home'
+              ? tabs[0]
+              : event.key === 'End'
+                ? tabs[tabs.length - 1]
+                : undefined;
+      if (!next) return;
+      event.preventDefault();
+      selectTab(next, true);
+    });
+  });
+}
+function resetResults(message: string) {
+  page = null;
+  validator = [];
+  if (focusRecording) setFocusRecording(false);
+  $('audit').textContent = 'ページを検査';
+  for (const id of [
+    'results',
+    'structure-results',
+    'headings',
+    'landmarks',
+    'validator-results',
+    'manual-automation-results',
+    'report-summary',
+  ])
+    $(id).replaceChildren();
+  for (const id of ['summary', 'structure-summary', 'validator-summary', 'manual-assistant-status'])
+    $(id).textContent = '';
+  $('validator-filters').hidden = true;
+  $('sanitize-preview').hidden = true;
+  setStatus(message);
+  if ($('manual').hidden === false) void renderManual();
+}
+function watchTabs() {
+  // Side Panelでは表示中のタブが切り替わったら対象も切り替えます。
+  // Arcの専用タブ（targetTabId指定）では起動元タブを固定で対象にします。
+  chrome.tabs.onActivated.addListener((info) => {
+    if (fixedTarget || (windowId !== undefined && info.windowId !== windowId)) return;
+    void activeTab()
+      .then(() =>
+        resetResults('表示中のタブが切り替わりました。「ページを検査」で検査してください。'),
+      )
+      .catch((error) => setStatus(errorText(error)));
+  });
+  chrome.tabs.onUpdated.addListener((updatedTabId, change, tab) => {
+    if (updatedTabId !== tabId) return;
+    if (change.status === 'loading' && page)
+      resetResults('ページが再読み込みまたは移動されました。もう一度検査してください。');
+    if (change.title || change.url) {
+      $('page-title').textContent = tab.title || '(タイトルなし)';
+      $('page-url').textContent = tab.url || '';
+    }
+  });
+}
+async function setupSettings() {
+  settings = await loadSettings();
+  $('endpoint').setAttribute('value', settings.validatorEndpoint);
+  $<HTMLSelectElement>('validator-mode').value = settings.validatorMode;
+  $<HTMLInputElement>('confirm-send').checked = settings.confirmBeforeSend;
+  const labels: { key: keyof Settings['sanitization']; label: string }[] = [
+    { key: 'inputValues', label: 'inputのvalue' },
+    { key: 'textareaValues', label: 'textareaの内容' },
+    { key: 'selectState', label: 'selectの選択状態' },
+    { key: 'hiddenFields', label: 'hiddenフィールド' },
+    { key: 'comments', label: 'HTMLコメント' },
+    { key: 'dataAttributes', label: 'data-*属性' },
+    { key: 'nonce', label: 'nonce属性' },
+    { key: 'csrf', label: 'CSRFトークン候補' },
+    { key: 'passwords', label: 'パスワード項目' },
+  ];
+  $('sanitize-options').replaceChildren(
+    ...labels.map(({ key, label }) => {
+      const wrap = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.key = key;
+      input.checked = settings.sanitization[key];
+      wrap.append(input, ` ${label}`);
+      return wrap;
+    }),
+  );
+  $('settings-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const sanitization = { ...settings.sanitization };
+    document
+      .querySelectorAll<HTMLInputElement>('#sanitize-options input')
+      .forEach(
+        (input) => (sanitization[input.dataset.key as keyof typeof sanitization] = input.checked),
+      );
+    settings = {
+      ...settings,
+      validatorEndpoint: $<HTMLInputElement>('endpoint').value,
+      validatorMode: $<HTMLSelectElement>('validator-mode').value as Settings['validatorMode'],
+      confirmBeforeSend: $<HTMLInputElement>('confirm-send').checked,
+      sanitization,
+    };
+    await saveSettings(settings);
+    setStatus('設定を保存しました。');
+  });
+}
+setupTabs();
+watchTabs();
+void setupSettings();
+void chrome.windows
+  .getCurrent()
+  .then((window) => (windowId = window.id))
+  .catch(() => undefined);
+void activeTab().catch((error) => setStatus(errorText(error)));
+$('audit').addEventListener('click', () => runAudit().catch((e) => setStatus(errorText(e))));
+$('clear').addEventListener('click', () => {
+  void sendToInspector(
+    { type: 'WAI_CLEAR' },
+    '解除対象はありません。ページが更新された場合は、もう一度検査してください。',
+  );
+});
+$('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
+for (const id of ['severity', 'structure-category', 'structure-severity'])
+  $(id).addEventListener('change', render);
+for (const id of ['search', 'structure-search']) $(id).addEventListener('input', render);
+$('validator-target-filter').addEventListener('change', renderValidator);
+$('validator-type-filter').addEventListener('change', renderValidator);
+$('validator-search').addEventListener('input', renderValidator);
+$('manual-auto').addEventListener('click', () => void runManualAssistant('WAI_MANUAL_AUTO'));
+$('text-spacing-test').addEventListener('click', () => void runManualAssistant('WAI_TEXT_SPACING'));
+$('focus-start').addEventListener('click', () => void startFocusAssistant());
+$('focus-stop').addEventListener('click', () => void stopFocusAssistant());
+$('json').addEventListener('click', () => {
+  if (!page) return setStatus('先にページを検査してください。');
+  download(
+    reportFileName(page.url, page.checkedAt, 'json'),
+    JSON.stringify({ ...page, validator }, null, 2),
+    'application/json',
+  );
+});
+$('csv').addEventListener('click', () => {
+  if (!page) return setStatus('先にページを検査してください。');
+  download(
+    reportFileName(page.url, page.checkedAt, 'csv'),
+    UTF8_BOM + auditToCsv(page, validator),
+    'text/csv;charset=utf-8',
+  );
+});

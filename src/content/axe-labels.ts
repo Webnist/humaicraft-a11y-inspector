@@ -1,0 +1,31 @@
+const AXE_RULE_TITLES: Record<string, string> = {
+  'aria-allowed-attr': '許可されていないARIA属性があります',
+  'aria-hidden-focus': 'aria-hidden内にフォーカス可能な要素があります',
+  'aria-required-attr': '必須のARIA属性がありません',
+  'aria-valid-attr-value': 'ARIA属性値が正しくありません',
+  'button-name': 'ボタンにアクセシブルネームがありません',
+  bypass: 'ページ内を迂回する手段がありません',
+  'color-contrast': '文字色と背景色のコントラストが不足しています',
+  'document-title': 'ページタイトルがありません',
+  'duplicate-id-aria': 'ARIAで参照されるIDが重複しています',
+  'frame-title': 'iframeにタイトルがありません',
+  'heading-order': '見出しレベルの順序が適切ではありません',
+  'html-has-lang': 'html要素にlang属性がありません',
+  'html-lang-valid': 'lang属性の値が正しくありません',
+  'image-alt': '画像に代替テキストがありません',
+  label: 'フォーム要素にラベルがありません',
+  'landmark-one-main': 'mainランドマークがありません',
+  'link-name': 'リンクにアクセシブルネームがありません',
+  list: 'リストの子要素が正しくありません',
+  listitem: 'li要素がリスト内にありません',
+  'meta-viewport': '拡大を制限するviewport設定があります',
+  'nested-interactive': '操作要素が入れ子になっています',
+  'page-has-heading-one': 'ページにh1見出しがありません',
+  region: 'コンテンツがランドマーク内にありません',
+  'select-name': 'select要素にアクセシブルネームがありません',
+  'svg-img-alt': 'SVG画像に代替テキストがありません',
+  tabindex: 'tabindexに正の値が指定されています',
+};
+
+export const axeRuleTitle = (ruleId: string, original: string) =>
+  AXE_RULE_TITLES[ruleId] ?? `アクセシビリティ上の確認が必要です（${original}）`;

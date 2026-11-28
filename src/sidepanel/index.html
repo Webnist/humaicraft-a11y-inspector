@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Humaicraft A11y Inspector</title>
+  </head>
+  <body>
+    <header class="app-header">
+      <h1>Humaicraft A11y Inspector</h1>
+      <p id="page-title">検査対象を取得中…</p>
+      <p class="url" id="page-url"></p>
+      <div class="actions">
+        <button id="audit" type="button" class="primary">ページを検査</button
+        ><button id="clear" type="button">ハイライトを解除</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </header>
+    <nav class="tabs" aria-label="検査結果">
+      <div role="tablist" aria-label="検査結果">
+        <button
+          role="tab"
+          id="tab-accessibility"
+          aria-selected="true"
+          aria-controls="accessibility"
+          type="button"
+        >
+          アクセシビリティ</button
+        ><button
+          role="tab"
+          id="tab-html"
+          aria-selected="false"
+          aria-controls="html"
+          tabindex="-1"
+          type="button"
+        >
+          HTML検査</button
+        ><button
+          role="tab"
+          id="tab-structure"
+          aria-selected="false"
+          aria-controls="structure"
+          tabindex="-1"
+          type="button"
+        >
+          構造</button
+        ><button
+          role="tab"
+          id="tab-manual"
+          aria-selected="false"
+          aria-controls="manual"
+          tabindex="-1"
+          type="button"
+        >
+          手動確認</button
+        ><button
+          role="tab"
+          id="tab-report"
+          aria-selected="false"
+          aria-controls="report"
+          tabindex="-1"
+          type="button"
+        >
+          レポート</button
+        ><button
+          role="tab"
+          id="tab-settings"
+          aria-selected="false"
+          aria-controls="settings"
+          tabindex="-1"
+          type="button"
+        >
+          設定
+        </button>
+      </div>
+    </nav>
+    <main>
+      <section id="accessibility" role="tabpanel" aria-labelledby="tab-accessibility" tabindex="0">
+        <h2>アクセシビリティ</h2>
+        <div class="filters">
+          <label
+            >重大度<select id="severity">
+              <option value="">すべて</option>
+              <option value="critical">重大</option>
+              <option value="serious">深刻</option>
+              <option value="moderate">中程度</option>
+              <option value="minor">軽微</option>
+              <option value="review">要確認</option>
+              <option value="info">情報</option>
+            </select></label
+          ><label>検索<input id="search" type="search" /></label>
+        </div>
+        <p id="summary"></p>
+        <div id="results"></div>
+      </section>
+      <section id="html" role="tabpanel" aria-labelledby="tab-html" tabindex="0" hidden>
+        <h2>HTML検査</h2>
+        <p>送信前にフォーム値やトークンを除去します。</p>
+        <button id="validate" type="button" class="primary">W3C HTML検査</button>
+        <details id="sanitize-preview" hidden>
+          <summary>送信内容のプレビュー</summary>
+          <p id="sanitize-summary"></p>
+          <pre id="sanitize-html"></pre>
+        </details>
+        <div class="filters" id="validator-filters" hidden>
+          <label
+            >検査対象<select id="validator-target-filter">
+              <option value="">すべて</option>
+              <option value="dom">現在のDOM</option>
+              <option value="source">配信HTML</option>
+            </select></label
+          ><label
+            >結果種別<select id="validator-type-filter">
+              <option value="">すべて</option>
+              <option value="error">エラー</option>
+              <option value="warning">警告</option>
+              <option value="info">情報</option>
+            </select></label
+          ><label>検索<input id="validator-search" type="search" /></label>
+        </div>
+        <p id="validator-summary" role="status"></p>
+        <div id="validator-results"></div>
+      </section>
+      <section id="structure" role="tabpanel" aria-labelledby="tab-structure" tabindex="0" hidden>
+        <h2>文書構造</h2>
+        <h3>見出し</h3>
+        <ol id="headings" class="structure-list"></ol>
+        <h3>ランドマーク</h3>
+        <ul id="landmarks" class="structure-list"></ul>
+        <h3>独自ルール</h3>
+        <div class="filters">
+          <label
+            >カテゴリ<select id="structure-category">
+              <option value="">すべて</option>
+            </select></label
+          ><label
+            >重大度<select id="structure-severity">
+              <option value="">すべて</option>
+              <option value="critical">重大</option>
+              <option value="serious">深刻</option>
+              <option value="moderate">中程度</option>
+              <option value="minor">軽微</option>
+              <option value="review">要確認</option>
+              <option value="info">情報</option>
+            </select></label
+          ><label>検索<input id="structure-search" type="search" /></label>
+        </div>
+        <p id="structure-summary"></p>
+        <div id="structure-results"></div>
+      </section>
+      <section id="manual" role="tabpanel" aria-labelledby="tab-manual" tabindex="0" hidden>
+        <h2>手動確認</h2>
+        <section aria-labelledby="manual-assistant-heading" class="manual-assistant">
+          <h3 id="manual-assistant-heading">確認アシスタント</h3>
+          <p>安全な範囲で候補を自動検出します。合格を保証するものではありません。</p>
+          <div class="actions">
+            <button id="manual-auto" type="button">安全な自動確認を実行</button>
+            <button id="text-spacing-test" type="button">文字間隔変更を検査</button>
+            <button id="focus-start" type="button">フォーカス記録を開始</button>
+            <button id="focus-stop" type="button" disabled>記録を終了して表示</button>
+          </div>
+          <p id="manual-assistant-status" role="status" aria-live="polite"></p>
+          <div id="manual-automation-results"></div>
+        </section>
+        <h3>チェックリスト</h3>
+        <p>結果はページURL単位で保存されます。</p>
+        <div id="manual-list"></div>
+      </section>
+      <section id="report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden>
+        <h2>レポート</h2>
+        <dl id="report-summary"></dl>
+        <div class="actions">
+          <button id="json" type="button">JSON出力</button
+          ><button id="csv" type="button">CSV出力</button>
+        </div>
+      </section>
+      <section id="settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
+        <h2>設定</h2>
+        <form id="settings-form">
+          <label>Validatorエンドポイント<input id="endpoint" type="url" required /></label
+          ><label
+            >検査方式<select id="validator-mode">
+              <option value="dom">現在のDOM</option>
+              <option value="source">配信HTML</option>
+              <option value="both">両方</option>
+            </select></label
+          ><label><input id="confirm-send" type="checkbox" /> W3C送信前に確認する</label>
+          <fieldset>
+            <legend>送信前に除去</legend>
+            <div id="sanitize-options"></div>
+          </fieldset>
+          <button type="submit" class="primary">設定を保存</button>
+        </form>
+      </section>
+    </main>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <h2 id="confirm-title">W3C Validatorへ送信しますか？</h2>
+      <p id="confirm-message"></p>
+      <form method="dialog" class="actions">
+        <button value="cancel" type="submit">キャンセル</button
+        ><button value="ok" type="submit" class="primary">送信する</button>
+      </form>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
