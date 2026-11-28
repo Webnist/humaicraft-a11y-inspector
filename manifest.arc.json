@@ -10,7 +10,7 @@
     "128": "icons/icon-128.png"
   },
   "permissions": ["activeTab", "scripting", "storage", "tabs"],
-  "host_permissions": ["https://validator.w3.org/*"],
+  "host_permissions": ["https://validator.w3.org/*", "https://jigsaw.w3.org/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*", "file:///*"],
   "background": { "service_worker": "src/worker.js", "type": "module" },
   "action": {

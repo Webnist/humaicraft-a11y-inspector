@@ -6,8 +6,15 @@ import { permissionPattern, SEVERITY_LABELS, unsupportedPageReason } from '../sh
 import { sanitizeHtml } from '../content/sanitizer';
 import { loadSettings, saveSettings, type Settings } from '../storage/settings';
 import { validateHtml } from '../validator/client';
+import {
+  CSS_VALIDATOR_INTERVAL,
+  CSS_VALIDATOR_ORIGIN,
+  stylesheetLabel,
+  validateCss,
+} from '../validator/css';
 import { auditToCsv, reportFileName, UTF8_BOM } from '../report/csv';
 import { download } from '../report/download';
+import { setupAiPanel } from './ai-panel';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
   html: 'HTML',
@@ -18,6 +25,7 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   form: 'フォーム',
   interactive: '操作要素',
   css: 'CSS',
+  ai: 'AI確認',
   performance: 'パフォーマンス',
   manual: '手動確認',
 };
@@ -62,7 +70,7 @@ function setStatus(value: string) {
   $('status').textContent = value;
 }
 function setBusy(value: boolean) {
-  for (const id of ['audit', 'validate']) $(id).toggleAttribute('disabled', value);
+  for (const id of ['audit', 'validate', 'validate-css']) $(id).toggleAttribute('disabled', value);
   document.body.setAttribute('aria-busy', String(value));
 }
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -144,8 +152,10 @@ async function runAudit() {
     if (!response.ok || !response.data) throw new Error(response.error || '検査に失敗しました。');
     page = response.data;
     validator = [];
+    aiPanel.reset();
     renderValidator();
     render();
+    aiPanel.autoTranslate();
     $('audit').textContent = '再検査';
     setStatus(
       `${page.results.length}件の指摘候補を検出しました。自動検査だけではWCAG準拠を保証しません。${page.notices.join(' ')}`,
@@ -153,6 +163,20 @@ async function runAudit() {
   } finally {
     setBusy(false);
   }
+}
+/** axe-coreの指摘の英語原文（翻訳対象）。 */
+function englishOf(result: AuditResult) {
+  return result.category === 'accessibility'
+    ? result.description.replace(/^英語原文: /, '')
+    : undefined;
+}
+function englishTexts() {
+  return [
+    ...(page?.results ?? []).flatMap((result) =>
+      result.category === 'accessibility' ? [englishOf(result) ?? '', result.help ?? ''] : [],
+    ),
+    ...validator.flatMap((run) => run.messages.map((message) => message.message)),
+  ];
 }
 function card(result: AuditResult) {
   const el = document.createElement('article');
@@ -167,6 +191,14 @@ function card(result: AuditResult) {
     text('h3', result.title),
     text('p', result.description),
   );
+  const translatedDescription = aiPanel.translated(englishOf(result));
+  if (translatedDescription)
+    el.append(text('p', `機械翻訳: ${translatedDescription}`, 'translation'));
+  const translatedHelp =
+    result.category === 'accessibility' ? aiPanel.translated(result.help) : undefined;
+  if (translatedHelp)
+    el.append(text('p', `修正のヒント（機械翻訳）: ${translatedHelp}`, 'translation'));
+  if (result.fixExample) el.append(text('p', `改善案: ${result.fixExample}`, 'fix-example'));
   if (result.selector) el.append(text('code', result.selector));
   if (result.html) el.append(text('pre', result.html));
   if (result.wcag?.length) el.append(text('p', `WCAG ${result.wcag.join(' / ')}`));
@@ -318,6 +350,8 @@ function renderValidator() {
         text('p', message.message),
       );
       if (message.explanation) el.append(text('p', `日本語補足: ${message.explanation}`));
+      const translatedMessage = aiPanel.translated(message.message);
+      if (translatedMessage) el.append(text('p', `機械翻訳: ${translatedMessage}`, 'translation'));
       if (message.extract) el.append(text('pre', message.extract));
       return el;
     }),
@@ -344,6 +378,7 @@ function renderReport() {
       ...counts,
       ['W3Cエラー', validatorMessages.filter((message) => message.type === 'error').length],
       ['W3C警告', validatorMessages.filter((message) => message.type === 'warning').length],
+      ['AI確認の指摘候補', aiPanel.results().length],
     ].flatMap(([key, value]) => [text('dt', String(key)), text('dd', String(value))]),
   );
 }
@@ -402,7 +437,8 @@ async function runValidator() {
   setBusy(true);
   setStatus('HTMLを検査中です…');
   try {
-    validator = [];
+    // CSS検査の結果は残し、HTMLの結果だけを入れ替えます。
+    validator = validator.filter((run) => run.target === 'css');
     for (const item of prepared) {
       const response = await validateHtml(settings.validatorEndpoint, item.html);
       const messages = [
@@ -421,8 +457,98 @@ async function runValidator() {
         messages,
       });
     }
+    $<HTMLSelectElement>('validator-target-filter').value = '';
     renderValidator();
-    setStatus(`W3C検査が完了しました。${validator.length}種類のHTMLを個別に検査しました。`);
+    setStatus(`W3C検査が完了しました。${prepared.length}種類のHTMLを個別に検査しました。`);
+    aiPanel.autoTranslate();
+  } finally {
+    setBusy(false);
+  }
+}
+/** 1MBを超えるCSSは送信しません（Validatorの負荷と応答時間のため）。 */
+const CSS_SIZE_LIMIT = 1_000_000;
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function runCssValidator() {
+  if (!page) return setStatus('先にページを検査してください。');
+  const hrefs = page.stylesheets;
+  // ユーザー操作の直後に権限を確認します（他の非同期処理の後だと確認画面を出せません）。
+  const origins = [
+    ...new Set(hrefs.map(permissionPattern).filter((origin): origin is string => !!origin)),
+  ];
+  await chrome.permissions
+    .request({ origins: [CSS_VALIDATOR_ORIGIN, ...origins] })
+    .catch(() => false);
+  const inline = (await sendToInspector(
+    { type: 'WAI_COLLECT_CSS' },
+    'ページが更新されました。もう一度検査してください。',
+  )) as { ok: boolean; data?: { label: string; text: string }[] } | undefined;
+  if (!inline?.ok) return;
+  setBusy(true);
+  setStatus('CSSを取得中です…');
+  const sources: { label: string; text: string }[] = [];
+  const skipped: string[] = [];
+  try {
+    for (const href of hrefs) {
+      const label = stylesheetLabel(href);
+      try {
+        const response = await fetch(href, { credentials: 'include' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        sources.push({ label, text: await response.text() });
+      } catch (error) {
+        skipped.push(`${label}（取得できません: ${errorText(error)}）`);
+      }
+    }
+  } finally {
+    setBusy(false);
+  }
+  sources.push(...(inline.data ?? []));
+  const sendable = sources.filter((source) => {
+    if (source.text.length <= CSS_SIZE_LIMIT) return true;
+    skipped.push(`${source.label}（${source.text.length.toLocaleString()}文字のため送信しません）`);
+    return false;
+  });
+  if (!sendable.length)
+    return setStatus(
+      `検査できるCSSがありません。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+    );
+  const total = sendable.reduce((sum, source) => sum + source.text.length, 0);
+  const names = sendable.map((source) => source.label);
+  if (
+    settings.confirmBeforeSend &&
+    !(await confirmDialog(
+      `CSS ${sendable.length}件（合計${total.toLocaleString()}文字）をjigsaw.w3.orgへ1件ずつ送信します。\n${names.slice(0, 10).join('、')}${names.length > 10 ? ` ほか${names.length - 10}件` : ''}\n公開前のデザインなど、外部に送れない内容を含む場合は送信しないでください。`,
+    ))
+  ) {
+    setStatus('W3C CSS検査を中止しました。');
+    return;
+  }
+  setBusy(true);
+  try {
+    const runs: ValidatorRun[] = [];
+    for (const [index, source] of sendable.entries()) {
+      setStatus(`CSSを検査中です…（${index + 1}/${sendable.length}）`);
+      // Validatorの利用ルールに従い、連続送信の間隔をあけます。
+      if (index > 0) await wait(CSS_VALIDATOR_INTERVAL);
+      try {
+        const response = await validateCss(source.text);
+        runs.push({
+          target: 'css',
+          label: `CSS: ${source.label}`,
+          characters: source.text.length,
+          removed: 0,
+          messages: response.messages,
+        });
+      } catch (error) {
+        skipped.push(`${source.label}（検査に失敗: ${errorText(error)}）`);
+      }
+    }
+    validator = [...validator.filter((run) => run.target !== 'css'), ...runs];
+    $<HTMLSelectElement>('validator-target-filter').value = 'css';
+    renderValidator();
+    setStatus(
+      `W3C CSS検査が完了しました。${runs.length}件のCSSを検査しました。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+    );
+    aiPanel.autoTranslate();
   } finally {
     setBusy(false);
   }
@@ -547,19 +673,22 @@ function selectTab(button: HTMLButtonElement, focus = false) {
 }
 function setupTabs() {
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-  tabs.forEach((button, index) => {
+  tabs.forEach((button) => {
     button.addEventListener('click', () => selectTab(button));
     // WAI-ARIA Authoring Practicesのタブパターン（自動アクティベーション）に合わせたキー操作
     button.addEventListener('keydown', (event) => {
+      // 非表示のタブ（組み込みAIのないブラウザの「AI確認」など）は移動対象から外します。
+      const visible = tabs.filter((tab) => !tab.hidden);
+      const index = visible.indexOf(button);
       const next =
         event.key === 'ArrowRight'
-          ? tabs[(index + 1) % tabs.length]
+          ? visible[(index + 1) % visible.length]
           : event.key === 'ArrowLeft'
-            ? tabs[(index - 1 + tabs.length) % tabs.length]
+            ? visible[(index - 1 + visible.length) % visible.length]
             : event.key === 'Home'
-              ? tabs[0]
+              ? visible[0]
               : event.key === 'End'
-                ? tabs[tabs.length - 1]
+                ? visible[visible.length - 1]
                 : undefined;
       if (!next) return;
       event.preventDefault();
@@ -586,6 +715,7 @@ function resetResults(message: string) {
     $(id).textContent = '';
   $('validator-filters').hidden = true;
   $('sanitize-preview').hidden = true;
+  aiPanel.reset();
   setStatus(message);
   if ($('manual').hidden === false) void renderManual();
 }
@@ -615,6 +745,7 @@ async function setupSettings() {
   $('endpoint').setAttribute('value', settings.validatorEndpoint);
   $<HTMLSelectElement>('validator-mode').value = settings.validatorMode;
   $<HTMLInputElement>('confirm-send').checked = settings.confirmBeforeSend;
+  $<HTMLInputElement>('ai-translate-auto').checked = settings.aiTranslate;
   const labels: { key: keyof Settings['sanitization']; label: string }[] = [
     { key: 'inputValues', label: 'inputのvalue' },
     { key: 'textareaValues', label: 'textareaの内容' },
@@ -650,12 +781,23 @@ async function setupSettings() {
       validatorEndpoint: $<HTMLInputElement>('endpoint').value,
       validatorMode: $<HTMLSelectElement>('validator-mode').value as Settings['validatorMode'],
       confirmBeforeSend: $<HTMLInputElement>('confirm-send').checked,
+      aiTranslate: $<HTMLInputElement>('ai-translate-auto').checked,
       sanitization,
     };
     await saveSettings(settings);
     setStatus('設定を保存しました。');
   });
 }
+const aiPanel = setupAiPanel({
+  send: (message) => sendToInspector(message, 'ページが更新されました。もう一度検査してください。'),
+  card,
+  rerender: () => {
+    render();
+    renderValidator();
+  },
+  englishTexts,
+  autoTranslate: () => settings?.aiTranslate ?? false,
+});
 setupTabs();
 watchTabs();
 void setupSettings();
@@ -672,6 +814,9 @@ $('clear').addEventListener('click', () => {
   );
 });
 $('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
+$('validate-css').addEventListener('click', () =>
+  runCssValidator().catch((e) => setStatus(errorText(e))),
+);
 for (const id of ['severity', 'structure-category', 'structure-severity'])
   $(id).addEventListener('change', render);
 for (const id of ['search', 'structure-search']) $(id).addEventListener('input', render);
@@ -686,7 +831,7 @@ $('json').addEventListener('click', () => {
   if (!page) return setStatus('先にページを検査してください。');
   download(
     reportFileName(page.url, page.checkedAt, 'json'),
-    JSON.stringify({ ...page, validator }, null, 2),
+    JSON.stringify({ ...page, validator, ai: aiPanel.results() }, null, 2),
     'application/json',
   );
 });
@@ -694,7 +839,7 @@ $('csv').addEventListener('click', () => {
   if (!page) return setStatus('先にページを検査してください。');
   download(
     reportFileName(page.url, page.checkedAt, 'csv'),
-    UTF8_BOM + auditToCsv(page, validator),
+    UTF8_BOM + auditToCsv(page, validator, aiPanel.results()),
     'text/csv;charset=utf-8',
   );
 });

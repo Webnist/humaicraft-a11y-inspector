@@ -13,7 +13,7 @@ export interface ValidatorMessage {
 export interface ValidatorResponse {
   messages: ValidatorMessage[];
 }
-export type ValidatorTarget = 'dom' | 'source';
+export type ValidatorTarget = 'dom' | 'source' | 'css';
 export interface ValidatorRun extends ValidatorResponse {
   target: ValidatorTarget;
   label: string;

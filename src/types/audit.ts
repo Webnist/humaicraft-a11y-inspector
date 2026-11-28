@@ -9,6 +9,7 @@ export type AuditCategory =
   | 'form'
   | 'interactive'
   | 'css'
+  | 'ai'
   | 'performance'
   | 'manual';
 export interface AuditResult {
@@ -45,6 +46,8 @@ export interface PageAudit {
   passes: number;
   headings: HeadingItem[];
   landmarks: LandmarkItem[];
+  /** 外部CSSのURL（W3C CSS検査で取得します） */
+  stylesheets: string[];
   html: string;
   notices: string[];
 }

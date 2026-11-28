@@ -1,4 +1,4 @@
-import type { PageAudit } from '../types/audit';
+import type { AuditResult, PageAudit } from '../types/audit';
 import type { ValidatorRun } from '../types/validator';
 
 /** Excelで日本語が文字化けしないよう、CSVの先頭に付けるUTF-8 BOM。 */
@@ -26,13 +26,22 @@ const HEADER = [
   'Checked At',
 ];
 
-export function auditToCsv(audit: PageAudit, validator: ValidatorRun[] = []) {
+const SOURCE_LABELS: Partial<Record<AuditResult['category'], string>> = {
+  accessibility: 'axe-core',
+  ai: 'Gemini Nano（AI推測）',
+};
+
+export function auditToCsv(
+  audit: PageAudit,
+  validator: ValidatorRun[] = [],
+  extra: AuditResult[] = [],
+) {
   const rows = [
     HEADER,
-    ...audit.results.map((r) => [
+    ...[...audit.results, ...extra].map((r) => [
       audit.url,
       audit.title,
-      r.category === 'accessibility' ? 'axe-core' : '独自ルール',
+      SOURCE_LABELS[r.category] ?? '独自ルール',
       r.category,
       r.severity,
       r.ruleId,
@@ -48,7 +57,7 @@ export function auditToCsv(audit: PageAudit, validator: ValidatorRun[] = []) {
         audit.url,
         audit.title,
         `W3C (${run.label})`,
-        'html',
+        run.target === 'css' ? 'css' : 'html',
         m.type,
         '',
         m.message,

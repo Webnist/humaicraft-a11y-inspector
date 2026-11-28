@@ -5,6 +5,14 @@ import { dedupeAgainstAxe } from '../rules/dedupe';
 import { clearHighlight, highlight } from './highlighter';
 import { axeRuleTitle } from './axe-labels';
 import {
+  collectHeadings,
+  collectImages,
+  collectInlineStyles,
+  collectLanguageBlocks,
+  collectLinks,
+  collectStylesheetLinks,
+} from './collectors';
+import {
   runManualAutomation,
   runTextSpacingTest,
   startFocusRecording,
@@ -78,6 +86,7 @@ async function audit(): Promise<PageAudit> {
     passes: axeResult.passes.length,
     headings: custom.headings,
     landmarks: custom.landmarks,
+    stylesheets: collectStylesheetLinks(),
     html: `${document.doctype ? '<!doctype html>\n' : ''}${document.documentElement.outerHTML}`,
     notices: [
       ...custom.notices,
@@ -135,6 +144,18 @@ function listen() {
       case 'WAI_FOCUS_START':
         startFocusRecording();
         sendResponse({ ok: true });
+        return;
+      case 'WAI_COLLECT_IMAGES':
+        sendResponse({ ok: true, data: collectImages() });
+        return;
+      case 'WAI_COLLECT_TEXTS':
+        sendResponse({ ok: true, data: { links: collectLinks(), headings: collectHeadings() } });
+        return;
+      case 'WAI_COLLECT_LANG':
+        sendResponse({ ok: true, data: collectLanguageBlocks() });
+        return;
+      case 'WAI_COLLECT_CSS':
+        sendResponse({ ok: true, data: collectInlineStyles() });
         return;
       case 'WAI_FOCUS_STOP':
         sendResponse({ ok: true, data: stopFocusRecording() });

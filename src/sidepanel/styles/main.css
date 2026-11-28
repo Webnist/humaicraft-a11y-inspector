@@ -275,3 +275,22 @@ dialog h2 {
 #confirm-message {
   white-space: pre-line;
 }
+
+.translation {
+  border-left: 3px solid #b2ccff;
+  padding-left: 8px;
+  color: #344054;
+}
+.fix-example {
+  background: #ecfdf3;
+  border-radius: 4px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.ai-availability {
+  margin: 8px 0;
+}
+#ai-availability dd[data-status='unavailable'],
+#ai-availability dd[data-status='unsupported'] {
+  color: #b42318;
+}

@@ -34,7 +34,7 @@
           tabindex="-1"
           type="button"
         >
-          HTML検査</button
+          HTML・CSS検査</button
         ><button
           role="tab"
           id="tab-structure"
@@ -53,6 +53,15 @@
           type="button"
         >
           手動確認</button
+        ><button
+          role="tab"
+          id="tab-ai"
+          aria-selected="false"
+          aria-controls="ai"
+          tabindex="-1"
+          type="button"
+        >
+          AI確認</button
         ><button
           role="tab"
           id="tab-report"
@@ -94,9 +103,14 @@
         <div id="results"></div>
       </section>
       <section id="html" role="tabpanel" aria-labelledby="tab-html" tabindex="0" hidden>
-        <h2>HTML検査</h2>
-        <p>送信前にフォーム値やトークンを除去します。</p>
-        <button id="validate" type="button" class="primary">W3C HTML検査</button>
+        <h2>HTML・CSS検査</h2>
+        <p>
+          HTMLは送信前にフォーム値やトークンを除去します。CSSは外部CSSとstyle要素の記述をそのまま送信します。
+        </p>
+        <div class="actions">
+          <button id="validate" type="button" class="primary">W3C HTML検査</button
+          ><button id="validate-css" type="button">W3C CSS検査</button>
+        </div>
         <details id="sanitize-preview" hidden>
           <summary>送信内容のプレビュー</summary>
           <p id="sanitize-summary"></p>
@@ -108,6 +122,7 @@
               <option value="">すべて</option>
               <option value="dom">現在のDOM</option>
               <option value="source">配信HTML</option>
+              <option value="css">CSS</option>
             </select></label
           ><label
             >結果種別<select id="validator-type-filter">
@@ -166,6 +181,28 @@
         <p>結果はページURL単位で保存されます。</p>
         <div id="manual-list"></div>
       </section>
+      <section id="ai" role="tabpanel" aria-labelledby="tab-ai" tabindex="0" hidden>
+        <h2>AI確認（Gemini Nano）</h2>
+        <p>
+          Chromeに組み込まれたGemini Nanoを端末内で使います。ページの内容は外部へ送信しません。
+          結果はAIによる推測です。最終的な判断は必ず人が行ってください。
+        </p>
+        <details class="ai-availability">
+          <summary>利用状況</summary>
+          <dl id="ai-availability"></dl>
+        </details>
+        <div class="actions">
+          <button id="ai-alt" type="button">画像のaltを確認</button>
+          <button id="ai-text" type="button">リンク・見出しを確認</button>
+          <button id="ai-lang" type="button">言語指定を確認</button>
+          <button id="ai-translate" type="button">英語のメッセージを翻訳</button>
+          <button id="ai-cancel" type="button" hidden>中止</button>
+        </div>
+        <p id="ai-download-progress" role="status"></p>
+        <p id="ai-status" role="status" aria-live="polite"></p>
+        <p id="ai-summary"></p>
+        <div id="ai-results"></div>
+      </section>
       <section id="report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden>
         <h2>レポート</h2>
         <dl id="report-summary"></dl>
@@ -185,6 +222,10 @@
               <option value="both">両方</option>
             </select></label
           ><label><input id="confirm-send" type="checkbox" /> W3C送信前に確認する</label>
+          <label
+            ><input id="ai-translate-auto" type="checkbox" />
+            検査後に英語のメッセージを自動で日本語に翻訳する（Chrome組み込みAI）</label
+          >
           <fieldset>
             <legend>送信前に除去</legend>
             <div id="sanitize-options"></div>

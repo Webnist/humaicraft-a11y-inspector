@@ -5,6 +5,8 @@ export interface Settings {
   confirmBeforeSend: boolean;
   sanitization: SanitizeOptions;
   ignoredRules: string[];
+  /** 検査後に英語のメッセージをTranslator APIで自動翻訳する */
+  aiTranslate: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   validatorEndpoint: 'https://validator.w3.org/nu/?out=json',
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
     passwords: true,
   },
   ignoredRules: [],
+  aiTranslate: true,
 };
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get('settings');

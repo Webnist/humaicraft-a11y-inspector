@@ -149,6 +149,7 @@ describe('レポート出力', () => {
     passes: 0,
     headings: [],
     landmarks: [],
+    stylesheets: [],
     html: '',
     notices: [],
   };
