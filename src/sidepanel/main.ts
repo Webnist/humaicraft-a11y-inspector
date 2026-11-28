@@ -17,6 +17,7 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   link: 'リンク',
   form: 'フォーム',
   interactive: '操作要素',
+  css: 'CSS',
   performance: 'パフォーマンス',
   manual: '手動確認',
 };
@@ -185,15 +186,16 @@ function card(result: AuditResult) {
     actions.append(show);
   }
   if (result.html) {
-    const copy = text('button', 'HTMLをコピー');
+    const kind = result.category === 'css' ? 'CSS' : 'HTML';
+    const copy = text('button', `${kind}をコピー`);
     copy.type = 'button';
     copy.addEventListener('click', () => {
       navigator.clipboard
         .writeText(result.html ?? '')
         .then(() => {
           copy.textContent = 'コピーしました';
-          setStatus('HTMLをクリップボードへコピーしました。');
-          setTimeout(() => (copy.textContent = 'HTMLをコピー'), 2000);
+          setStatus(`${kind}をクリップボードへコピーしました。`);
+          setTimeout(() => (copy.textContent = `${kind}をコピー`), 2000);
         })
         .catch((error) => setStatus(`コピーできませんでした: ${errorText(error)}`));
     });

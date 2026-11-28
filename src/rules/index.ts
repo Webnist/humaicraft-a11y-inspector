@@ -6,9 +6,11 @@ import { inspectLinks } from './links';
 import { inspectForms } from './forms';
 import { inspectInteractive } from './interactive';
 import { inspectSections } from './sections';
+import { inspectStylesheets } from './stylesheets';
 export function runRules() {
   const headings = inspectHeadings();
   const landmarks = inspectLandmarks();
+  const stylesheets = inspectStylesheets();
   const results: AuditResult[] = [
     ...headings.results,
     ...landmarks.results,
@@ -17,9 +19,17 @@ export function runRules() {
     ...inspectForms(),
     ...inspectInteractive(),
     ...inspectSections(),
+    ...stylesheets.results,
   ];
   const unique = [
-    ...new Map(results.map((item) => [`${item.ruleId}|${item.selector}`, item])).values(),
+    ...new Map(
+      results.map((item) => [`${item.ruleId}|${item.selector}|${item.html}`, item]),
+    ).values(),
   ];
-  return { results: unique, headings: headings.outline, landmarks: landmarks.landmarks };
+  return {
+    results: unique,
+    headings: headings.outline,
+    landmarks: landmarks.landmarks,
+    notices: stylesheets.notices,
+  };
 }

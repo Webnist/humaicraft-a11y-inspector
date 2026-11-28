@@ -80,6 +80,7 @@ async function audit(): Promise<PageAudit> {
     landmarks: custom.landmarks,
     html: `${document.doctype ? '<!doctype html>\n' : ''}${document.documentElement.outerHTML}`,
     notices: [
+      ...custom.notices,
       ...(document.querySelectorAll('iframe[src]').length
         ? ['iframeは親文書のみ検査しました。クロスオリジンiframeは対象外です。']
         : []),

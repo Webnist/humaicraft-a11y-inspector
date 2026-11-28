@@ -8,6 +8,7 @@ export type AuditCategory =
   | 'link'
   | 'form'
   | 'interactive'
+  | 'css'
   | 'performance'
   | 'manual';
 export interface AuditResult {
