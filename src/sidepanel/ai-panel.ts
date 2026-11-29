@@ -5,16 +5,17 @@ import type {
   LanguageCollection,
   LinkCandidate,
 } from '../types/ai';
-import type { LanguageModelSession } from '../ai/types';
 import {
+  aiLabel,
   checkAvailability,
   FEATURE_LABELS,
+  featureLabel,
   getLanguageDetector,
   getPromptSession,
   getTranslator,
-  hasBuiltInAI,
   isAbort,
   promptJson,
+  type AiSession,
   type AIFeature,
   type FeatureStatus,
 } from '../ai/runtime';
@@ -83,7 +84,7 @@ export function setupAiPanel(deps: AiPanelDeps) {
   function render() {
     const all = deps.filter([...results.values()].flat());
     $('ai-summary').textContent = results.size
-      ? `AIによる指摘候補 ${all.length}件（Gemini Nanoの推測です）`
+      ? `AIによる指摘候補 ${all.length}件（${aiLabel()}の推測です）`
       : '';
     deps.renderList($('ai-results'), all);
   }
@@ -111,7 +112,7 @@ export function setupAiPanel(deps: AiPanelDeps) {
     $('ai-availability').replaceChildren(
       ...(Object.keys(FEATURE_LABELS) as AIFeature[]).flatMap((feature) => {
         const dt = document.createElement('dt');
-        dt.textContent = FEATURE_LABELS[feature];
+        dt.textContent = featureLabel(feature);
         const dd = document.createElement('dd');
         dd.textContent = STATUS_LABELS[availability![feature]];
         dd.dataset.status = availability![feature];
@@ -232,7 +233,7 @@ export function setupAiPanel(deps: AiPanelDeps) {
     });
 
   async function promptBatches<T>(
-    session: LanguageModelSession,
+    session: AiSession,
     items: T[],
     size: number,
     label: string,
@@ -328,12 +329,9 @@ export function setupAiPanel(deps: AiPanelDeps) {
   $('ai-translate').addEventListener('click', () => void translate());
   $('ai-cancel').addEventListener('click', () => controller?.abort());
 
-  if (!hasBuiltInAI()) {
-    // Arcなど組み込みAIのないブラウザではタブごと隠します。
-    $('tab-ai').hidden = true;
-  } else void refreshAvailability().catch(() => undefined);
-
   return {
+    /** 使用するAIの設定を変えたときなどに、利用状況を確認し直します。 */
+    refreshAvailability: () => refreshAvailability().catch(() => undefined),
     results: () => [...results.values()].flat(),
     /** 除外ルールの変更を表示に反映します。 */
     refresh: render,

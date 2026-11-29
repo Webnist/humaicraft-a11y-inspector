@@ -14,7 +14,7 @@ import {
   type CriterionSummary,
   type OverallResponse,
 } from '../ai/report';
-import { getPromptSession, hasBuiltInAI, isAbort, promptJson } from '../ai/runtime';
+import { aiLabel, getPromptSession, isAbort, promptJson, withAiConsent } from '../ai/runtime';
 import { reportFileName } from '../report/csv';
 import { download } from '../report/download';
 
@@ -41,7 +41,7 @@ export interface FullAuditDeps {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-/** AIで所見を作る達成基準の上限（Gemini Nanoの処理時間を抑えるため）。 */
+/** AIで所見を作る達成基準の上限（処理時間と送信量を抑えるため）。 */
 const MAX_AI_CRITERIA = 20;
 
 function text<K extends keyof HTMLElementTagNameMap>(tag: K, value: string, className?: string) {
@@ -187,9 +187,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
         ),
       );
     } catch (error) {
-      notes.push(
-        `Prompt APIを利用できないため、AIによる所見は作成していません（${errorText(error)}）。`,
-      );
+      notes.push(`AIを利用できないため、AIによる所見は作成していません（${errorText(error)}）。`);
       return undefined;
     }
     const targets = detected.slice(0, MAX_AI_CRITERIA);
@@ -251,6 +249,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
         url: page.url,
         title: page.title,
         createdAt: new Date().toISOString(),
+        ai: aiLabel(),
         detected,
         undetected: undetected.map(({ id, name, level }) => ({ id, name, level })),
         drafts,
@@ -295,7 +294,12 @@ export function setupFullAudit(deps: FullAuditDeps) {
     deps.manualAi.cancel();
   }
 
-  $('ai-full').addEventListener('click', () => void run());
+  $('ai-full').addEventListener('click', () => {
+    // クラウドのAIでは、開始時に1回だけ送信を確認し、各段階では確認しません。
+    withAiConsent(run).catch((error: unknown) =>
+      status(isAbort(error) ? '中止しました。' : errorText(error)),
+    );
+  });
   $('ai-full-cancel').addEventListener('click', cancel);
   $('ai-full-download').addEventListener('click', () => {
     if (!report) return;
@@ -305,7 +309,6 @@ export function setupFullAudit(deps: FullAuditDeps) {
       'text/markdown;charset=utf-8',
     );
   });
-  if (!hasBuiltInAI()) $('ai-full').toggleAttribute('disabled', true);
 
   return {
     report: () => report,

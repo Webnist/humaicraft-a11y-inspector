@@ -1,4 +1,22 @@
 import type { SanitizeOptions } from '../content/sanitizer';
+import {
+  DEFAULT_LOCAL_ENDPOINT,
+  PROVIDERS,
+  type AiConfig,
+  type AiProviderId,
+  type CloudProviderId,
+} from '../ai/providers';
+
+const CLOUD_PROVIDERS: CloudProviderId[] = ['claude', 'gemini', 'openai', 'local'];
+const isProvider = (value: unknown): value is AiProviderId =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(PROVIDERS, value);
+const stringMap = (value: unknown, fallback: Record<CloudProviderId, string>) =>
+  Object.fromEntries(
+    CLOUD_PROVIDERS.map((id) => {
+      const stored = (value as Record<string, unknown> | undefined)?.[id];
+      return [id, typeof stored === 'string' ? stored : fallback[id]];
+    }),
+  ) as Record<CloudProviderId, string>;
 
 /** 画面の文字サイズ（基準のpx） */
 export const FONT_SIZES = {
@@ -28,6 +46,16 @@ export interface Settings {
   psiApiKey: string;
   /** PageSpeed Insightsで検査する端末 */
   psiStrategy: 'mobile' | 'desktop';
+  /** AI確認に使うAI */
+  aiProvider: AiProviderId;
+  /** AIごとのAPIキー（この端末のブラウザ内にだけ保存） */
+  aiApiKeys: Record<CloudProviderId, string>;
+  /** AIごとのモデル */
+  aiModels: Record<CloudProviderId, string>;
+  /** ローカルLLM（OpenAI互換API）のベースURL */
+  aiEndpoint: string;
+  /** クラウドのAIへ送信する前に確認する */
+  aiConfirmBeforeSend: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   validatorEndpoint: 'https://validator.w3.org/nu/?out=json',
@@ -50,6 +78,16 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 'medium',
   psiApiKey: '',
   psiStrategy: 'mobile',
+  aiProvider: 'nano',
+  aiApiKeys: { claude: '', gemini: '', openai: '', local: '' },
+  aiModels: {
+    claude: PROVIDERS.claude.defaultModel,
+    gemini: PROVIDERS.gemini.defaultModel,
+    openai: PROVIDERS.openai.defaultModel,
+    local: '',
+  },
+  aiEndpoint: DEFAULT_LOCAL_ENDPOINT,
+  aiConfirmBeforeSend: true,
 };
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get('settings');
@@ -67,6 +105,12 @@ export async function loadSettings(): Promise<Settings> {
     fontSize: isFontSize(partial.fontSize) ? partial.fontSize : DEFAULT_SETTINGS.fontSize,
     psiApiKey: typeof partial.psiApiKey === 'string' ? partial.psiApiKey : '',
     psiStrategy: partial.psiStrategy === 'desktop' ? 'desktop' : 'mobile',
+    aiProvider: isProvider(partial.aiProvider) ? partial.aiProvider : 'nano',
+    aiApiKeys: stringMap(partial.aiApiKeys, DEFAULT_SETTINGS.aiApiKeys),
+    aiModels: stringMap(partial.aiModels, DEFAULT_SETTINGS.aiModels),
+    aiEndpoint:
+      typeof partial.aiEndpoint === 'string' ? partial.aiEndpoint : DEFAULT_LOCAL_ENDPOINT,
+    aiConfirmBeforeSend: partial.aiConfirmBeforeSend !== false,
   };
 }
 export const saveSettings = (settings: Settings) => chrome.storage.local.set({ settings });
@@ -102,4 +146,18 @@ export function withoutIgnored<T extends { ruleId: string }>(
   if (!ignored.length) return results;
   const set = new Set(ignored);
   return results.filter((result) => !set.has(result.ruleId));
+}
+
+/** 設定から、使用するAIの設定を取り出します。 */
+export function aiConfigOf(settings: Settings): AiConfig {
+  const provider = settings.aiProvider;
+  if (provider === 'nano')
+    return { provider, apiKey: '', model: '', endpoint: '', confirm: settings.aiConfirmBeforeSend };
+  return {
+    provider,
+    apiKey: settings.aiApiKeys[provider],
+    model: settings.aiModels[provider],
+    endpoint: settings.aiEndpoint,
+    confirm: settings.aiConfirmBeforeSend,
+  };
 }

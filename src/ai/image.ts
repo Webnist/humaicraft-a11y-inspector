@@ -37,3 +37,25 @@ export async function loadImage(src: string, signal: AbortSignal): Promise<Image
     }
   }
 }
+
+/** 画像をクラウドのAIへ送れる形（JPEG・Base64）にします。 */
+export async function encodeImage(
+  source: ImageBitmapSource,
+): Promise<{ mediaType: 'image/jpeg'; data: string }> {
+  const bitmap = await createImageBitmap(source);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('画像を変換できません。');
+    // 透過部分が黒くならないよう、白で塗ってから描画します。
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0);
+    const url = canvas.toDataURL('image/jpeg', 0.85);
+    return { mediaType: 'image/jpeg', data: url.slice(url.indexOf(',') + 1) };
+  } finally {
+    bitmap.close();
+  }
+}

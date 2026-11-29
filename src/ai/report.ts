@@ -340,6 +340,8 @@ export interface AiAuditReport {
   drafts: ManualDraft[];
   notes: string[];
   lighthouse?: LighthouseOverview;
+  /** 判定に使ったAIの名前 */
+  ai?: string;
 }
 
 const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
@@ -353,7 +355,7 @@ export function reportToMarkdown(report: AiAuditReport): string {
     '',
     `- URL: ${report.url}`,
     `- 検査日時: ${new Date(report.createdAt).toLocaleString('ja-JP')}`,
-    '- 判定: 自動検査（axe-core・独自ルール）とChrome組み込みAI（Gemini Nano）による推測です。WCAG適合を保証するものではなく、最終判断は人が行ってください。',
+    `- 判定: 自動検査（axe-core・独自ルール）と${report.ai ?? 'Chrome組み込みAI（Gemini Nano）'}による推測です。WCAG適合を保証するものではなく、最終判断は人が行ってください。`,
     ...report.notes.map((note) => `- 注記: ${note}`),
     '',
   ];

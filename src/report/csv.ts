@@ -28,7 +28,7 @@ const HEADER = [
 
 const SOURCE_LABELS: Partial<Record<AuditResult['category'], string>> = {
   accessibility: 'axe-core',
-  ai: 'Gemini Nano（AI推測）',
+  ai: 'AI（推測）',
   lighthouse: 'Lighthouse',
 };
 

@@ -6,6 +6,7 @@ import { permissionPattern, SEVERITY_LABELS, unsupportedPageReason } from '../sh
 import { sanitizeHtml } from '../content/sanitizer';
 import {
   addIgnoredRule,
+  aiConfigOf,
   FONT_SIZES,
   isFontSize,
   loadSettings,
@@ -15,6 +16,14 @@ import {
   type Settings,
 } from '../storage/settings';
 import { validateHtml } from '../validator/client';
+import { aiEnabled, aiLabel, configureAi, hasBuiltInAI } from '../ai/runtime';
+import {
+  isLocalEndpoint,
+  PROVIDERS,
+  providerOrigin,
+  type AiProviderId,
+  type CloudProviderId,
+} from '../ai/providers';
 import {
   CSS_VALIDATOR_INTERVAL,
   CSS_VALIDATOR_ORIGIN,
@@ -516,7 +525,7 @@ function renderValidator() {
   if (page) renderReport();
 }
 
-const aiAvailable = () => !$('tab-ai').hidden;
+const aiAvailable = () => aiEnabled();
 const readingCollected = () => $('reading-list').childElementCount > 0;
 /** 重大度で絞り込んで指摘タブを開きます。該当がaxe-coreになく独自ルールにだけあれば構造を開きます。 */
 function showFindings(severity: string) {
@@ -1298,8 +1307,16 @@ async function setupSettings() {
       return wrap;
     }),
   );
+  setupAiSettings();
   $('settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    const ai = readAiSettings();
+    // 権限の確認画面はクリック直後に出す必要があるため、保存より先に要求します。
+    const origin = providerOrigin(aiConfigOf({ ...settings, ...ai }));
+    const granted =
+      ai.aiProvider === 'nano' || !origin
+        ? true
+        : await chrome.permissions.request({ origins: [origin] }).catch(() => false);
     const sanitization = { ...settings.sanitization };
     document
       .querySelectorAll<HTMLInputElement>('#sanitize-options input')
@@ -1314,10 +1331,98 @@ async function setupSettings() {
       aiTranslate: $<HTMLInputElement>('ai-translate-auto').checked,
       psiApiKey: $<HTMLInputElement>('psi-key').value.trim(),
       sanitization,
+      ...ai,
     };
     await saveSettings(settings);
-    setStatus('設定を保存しました。');
+    applyAiSettings();
+    setStatus(
+      granted
+        ? '設定を保存しました。'
+        : `設定を保存しましたが、${origin?.replace(/\/\*$/, '')}への通信が許可されていないため、AI確認は使えません。もう一度「設定を保存」を押して許可してください。`,
+    );
   });
+}
+const AI_HINTS: Record<AiProviderId, string> = {
+  nano: 'Chrome 138以降の組み込みAIを端末内で使います。ページの内容は外部へ送信しません。Arcなど組み込みAIのないブラウザでは使えません。',
+  claude:
+    'Claude Console（platform.claude.com）で作成したAPIキーを入力します。ページの文章・画像・画面のキャプチャをAnthropicへ送信します。料金はAPIの利用量に応じてかかります。',
+  gemini:
+    'Google AI Studioで作成したAPIキーを入力します。ページの文章・画像・画面のキャプチャをGoogleへ送信します。料金や無料枠はGoogleの条件に従います。',
+  openai:
+    'OpenAI PlatformでAPIキーを作成して入力します。ページの文章・画像・画面のキャプチャをOpenAIへ送信します。料金はAPIの利用量に応じてかかります。',
+  local:
+    'Ollama・LM StudioなどのOpenAI互換APIのURLとモデル名を入力します（APIキーは必要な場合だけ）。localhostなら外部へは送信しません。画像の確認には画像入力に対応したモデルが必要です。',
+};
+/** 設定画面で入力中のAPIキー・モデル（AIを切り替えても入力内容を保ちます） */
+let aiDraft: { keys: Record<CloudProviderId, string>; models: Record<CloudProviderId, string> };
+let shownProvider: AiProviderId = 'nano';
+function storeAiFields() {
+  if (shownProvider === 'nano') return;
+  aiDraft.keys[shownProvider] = $<HTMLInputElement>('ai-key').value.trim();
+  aiDraft.models[shownProvider] = $<HTMLInputElement>('ai-model').value.trim();
+}
+function showAiFields(provider: AiProviderId) {
+  shownProvider = provider;
+  const cloud = provider !== 'nano';
+  $('ai-key-field').hidden = !cloud;
+  $('ai-model-field').hidden = !cloud;
+  $('ai-endpoint-field').hidden = provider !== 'local';
+  $('ai-provider-hint').textContent = AI_HINTS[provider];
+  if (!cloud) return;
+  $<HTMLInputElement>('ai-key').value = aiDraft.keys[provider];
+  $<HTMLInputElement>('ai-model').value = aiDraft.models[provider];
+  $<HTMLInputElement>('ai-model').placeholder = PROVIDERS[provider].defaultModel || '例: gemma3';
+  $('ai-model-options').replaceChildren(
+    ...PROVIDERS[provider].models.map((model) => new Option(model, model)),
+  );
+}
+function setupAiSettings() {
+  aiDraft = { keys: { ...settings.aiApiKeys }, models: { ...settings.aiModels } };
+  const select = $<HTMLSelectElement>('ai-provider');
+  select.value = settings.aiProvider;
+  $<HTMLInputElement>('ai-endpoint').value = settings.aiEndpoint;
+  $<HTMLInputElement>('ai-confirm-send').checked = settings.aiConfirmBeforeSend;
+  showAiFields(settings.aiProvider);
+  select.addEventListener('change', () => {
+    storeAiFields();
+    showAiFields(select.value as AiProviderId);
+  });
+  applyAiSettings();
+}
+function readAiSettings(): Pick<
+  Settings,
+  'aiProvider' | 'aiApiKeys' | 'aiModels' | 'aiEndpoint' | 'aiConfirmBeforeSend'
+> {
+  storeAiFields();
+  return {
+    aiProvider: $<HTMLSelectElement>('ai-provider').value as AiProviderId,
+    aiApiKeys: { ...aiDraft.keys },
+    aiModels: { ...aiDraft.models },
+    aiEndpoint: $<HTMLInputElement>('ai-endpoint').value.trim(),
+    aiConfirmBeforeSend: $<HTMLInputElement>('ai-confirm-send').checked,
+  };
+}
+/** 使用するAIの設定を反映し、AIタブ・ボタンの表示を切り替えます。 */
+function applyAiSettings() {
+  const config = aiConfigOf(settings);
+  configureAi(config, (message) => confirmDialog(message, 'AIへ送信しますか？', '送信する'));
+  const enabled = aiEnabled();
+  // 組み込みAIの翻訳・言語判定だけでも使えるため、どちらかがあればAIタブを表示します。
+  $('tab-ai').hidden = !(enabled || hasBuiltInAI());
+  $('reading-ai').hidden = !enabled;
+  $('ai-full').toggleAttribute('disabled', !enabled);
+  const label = PROVIDERS[config.provider].label;
+  $('ai-heading').textContent = `AI確認（${config.provider === 'nano' ? 'Gemini Nano' : label}）`;
+  $('ai-intro').textContent =
+    config.provider === 'nano'
+      ? 'Chromeに組み込まれたGemini Nanoを端末内で使います。ページの内容は外部へ送信しません。'
+      : !enabled
+        ? `${label}の設定（APIキー・モデルなど）が未入力です。設定タブで入力してください。`
+        : config.provider === 'local' && isLocalEndpoint(config.endpoint)
+          ? `${aiLabel()}を使います。ページの内容は端末内のローカルLLMへ送信します（外部へは送信しません）。`
+          : `${aiLabel()}を使います。ページの文章・画像・画面のキャプチャを${providerOrigin(config)?.replace(/\/\*$/, '') ?? ''}へ送信します。`;
+  void aiPanel.refreshAvailability();
+  renderOverview();
 }
 const aiPanel = setupAiPanel({
   send: (message) => sendToInspector(message, 'ページが更新されました。もう一度検査してください。'),

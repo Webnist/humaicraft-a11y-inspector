@@ -15,7 +15,7 @@ import {
   type ColorResponse,
   type ManualDraft,
 } from '../ai/manual';
-import { getPromptSession, hasBuiltInAI, isAbort, promptJson } from '../ai/runtime';
+import { aiEnabled, getPromptSession, isAbort, promptJson, withAiConsent } from '../ai/runtime';
 import { loadImage } from '../ai/image';
 import { chunk } from '../ai/results';
 import { readingOrderResults } from '../reading/order';
@@ -194,7 +194,7 @@ export function setupManualAi(deps: ManualAiDeps) {
     $('manual-ai-cancel').hidden = false;
     drafts = [];
     render();
-    const ai = hasBuiltInAI();
+    const ai = aiEnabled();
     const steps: [string, string, (signal: AbortSignal) => Promise<ManualDraft>, boolean][] = [
       [MANUAL_ITEMS.readingOrder, '読み上げ順と表示位置を比較中…', readingOrder, false],
       [MANUAL_ITEMS.link, 'リンクの目的をAIで確認中…', links, true],
@@ -229,7 +229,12 @@ export function setupManualAi(deps: ManualAiDeps) {
     return drafts;
   }
 
-  $('manual-ai').addEventListener('click', () => void run());
+  $('manual-ai').addEventListener('click', () => {
+    // クラウドのAIでは、4項目の確認の前に1回だけ送信を確認します。
+    (aiEnabled() ? withAiConsent(run) : run()).catch((error: unknown) =>
+      status(isAbort(error) ? '中止しました。' : errorText(error)),
+    );
+  });
   $('manual-ai-cancel').addEventListener('click', () => controller?.abort());
 
   return {

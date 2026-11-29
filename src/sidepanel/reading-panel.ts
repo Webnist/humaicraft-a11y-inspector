@@ -1,7 +1,7 @@
 import type { AuditResult } from '../types/audit';
 import type { ReadingItem } from '../types/ai';
 import { readingOrderResults, readingTranscript } from '../reading/order';
-import { getPromptSession, hasBuiltInAI, isAbort, promptJson } from '../ai/runtime';
+import { aiEnabled, aiLabel, getPromptSession, isAbort, promptJson } from '../ai/runtime';
 import {
   READING_SCHEMA,
   readingPromptText,
@@ -198,7 +198,7 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
         }
       }
       status(
-        `${items.length}行を確認し、${found.length}件の指摘候補が見つかりました（Gemini Nanoの推測です）。`,
+        `${items.length}行を確認し、${found.length}件の指摘候補が見つかりました（${aiLabel()}の推測です）。`,
       );
     } catch (error) {
       status(isAbort(error) ? '中止しました。' : `AI確認に失敗しました: ${errorText(error)}`);
@@ -222,7 +222,6 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
   });
   $('reading-ai').addEventListener('click', () => void reviewWithAI());
   $('reading-cancel').addEventListener('click', () => controller?.abort());
-  if (hasBuiltInAI()) $('reading-ai').hidden = false;
   if (!speech) $('reading-play').title = 'このブラウザでは音声合成を利用できません';
 
   return {
@@ -232,7 +231,7 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
     /** AI総合検査用: 読み上げ内容を作成し、AIが使えれば確認まで行います。 */
     async collectAndReview(signal: AbortSignal) {
       await collect();
-      if (!signal.aborted && hasBuiltInAI() && items.length) await reviewWithAI();
+      if (!signal.aborted && aiEnabled() && items.length) await reviewWithAI();
     },
     cancel() {
       controller?.abort();

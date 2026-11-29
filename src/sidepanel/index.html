@@ -383,7 +383,7 @@
           </p>
           <div class="actions">
             <button id="reading-collect" type="button" class="primary">読み上げ内容を作成</button
-            ><button id="reading-ai" type="button" disabled hidden>Geminiで確認</button
+            ><button id="reading-ai" type="button" disabled hidden>AIで確認</button
             ><button id="reading-cancel" type="button" hidden>中止</button>
           </div>
           <div class="actions player" role="group" aria-label="読み上げの再生">
@@ -406,10 +406,12 @@
       </section>
 
       <section id="ai" role="tabpanel" aria-labelledby="tab-ai" tabindex="0" hidden>
-        <h2>AI確認（Gemini Nano）</h2>
-        <p class="hint">
+        <h2 id="ai-heading">AI確認（Gemini Nano）</h2>
+        <p class="hint" id="ai-intro">
           Chromeに組み込まれたGemini Nanoを端末内で使います。ページの内容は外部へ送信しません。
-          結果はAIによる推測です。最終的な判断は必ず人が行ってください。
+        </p>
+        <p class="hint">
+          結果はAIによる推測です。最終的な判断は必ず人が行ってください。使用するAIは設定タブで変更できます。
         </p>
         <section aria-labelledby="ai-full-heading" class="panel-block ai-full">
           <h3 id="ai-full-heading">AI総合検査</h3>
@@ -484,6 +486,39 @@
             APIのキーを作成して入力してください。キーはこの端末のブラウザ内にだけ保存されます。
           </p>
           <h3>AI</h3>
+          <label
+            >使用するAI<select id="ai-provider" aria-describedby="ai-provider-hint">
+              <option value="nano">Chrome組み込みAI（Gemini Nano・端末内で処理）</option>
+              <option value="claude">Claude（Anthropic API）</option>
+              <option value="gemini">Gemini API（Google）</option>
+              <option value="openai">OpenAI API</option>
+              <option value="local">ローカルLLM（OpenAI互換API・Ollamaなど）</option>
+            </select></label
+          >
+          <p id="ai-provider-hint" class="hint"></p>
+          <label id="ai-endpoint-field" hidden
+            >エンドポイント（OpenAI互換APIのベースURL）<input
+              id="ai-endpoint"
+              type="url"
+              placeholder="http://localhost:11434/v1"
+              spellcheck="false"
+          /></label>
+          <label id="ai-key-field" hidden
+            >APIキー<input id="ai-key" type="password" autocomplete="off" spellcheck="false"
+          /></label>
+          <label id="ai-model-field" hidden
+            >モデル<input
+              id="ai-model"
+              type="text"
+              list="ai-model-options"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <datalist id="ai-model-options"></datalist>
+          <label class="check"
+            ><input id="ai-confirm-send" type="checkbox" />
+            クラウドのAIへページの内容を送信する前に確認する</label
+          >
           <label class="check"
             ><input id="ai-translate-auto" type="checkbox" />
             検査後に英語のメッセージを自動で日本語に翻訳する（Chrome組み込みAI）</label

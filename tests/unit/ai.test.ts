@@ -14,7 +14,7 @@ import {
 } from '../../src/ai/clarity';
 import { baseLanguage, evaluateLanguage } from '../../src/ai/language';
 import { translateTexts } from '../../src/ai/translate';
-import { hasBuiltInAI, parseJson, promptJson } from '../../src/ai/runtime';
+import { hasBuiltInAI, nanoPromptJson, parseJson } from '../../src/ai/runtime';
 import { chunk } from '../../src/ai/results';
 import type { LanguageModelSession } from '../../src/ai/types';
 import type { ImageCandidate } from '../../src/types/ai';
@@ -229,7 +229,7 @@ describe('AI実行の共通処理', () => {
       destroy: () => destroyed++,
     };
     const base = { ...clone, clone: async () => clone };
-    expect(await promptJson(base, 'q', {})).toEqual({ verdict: 'ok' });
+    expect(await nanoPromptJson(base, 'q', {})).toEqual({ verdict: 'ok' });
     expect(destroyed).toBe(1);
   });
   it('jsdomでは組み込みAIを利用できないと判定する', () => {
@@ -265,6 +265,6 @@ describe('AI実行の共通処理', () => {
         },
       ],
     );
-    expect(csv).toContain('Gemini Nano（AI推測）');
+    expect(csv).toContain('AI（推測）');
   });
 });
