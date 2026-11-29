@@ -6,6 +6,7 @@ import type {
   LinkCandidate,
 } from '../types/ai';
 import {
+  aiEnabled,
   aiLabel,
   checkAvailability,
   FEATURE_LABELS,
@@ -30,7 +31,13 @@ import {
   type ClarityResponse,
 } from '../ai/clarity';
 import { evaluateLanguage } from '../ai/language';
-import { translateTexts } from '../ai/translate';
+import {
+  TRANSLATION_SCHEMA,
+  translateTexts,
+  translateWithAi,
+  translationPromptText,
+  type TranslationResponse,
+} from '../ai/translate';
 import { chunk } from '../ai/results';
 import { permissionPattern } from '../shared/constants';
 import { loadImage } from '../ai/image';
@@ -104,7 +111,10 @@ export function setupAiPanel(deps: AiPanelDeps) {
     $('ai-alt').toggleAttribute('disabled', running || !usable('promptImage'));
     $('ai-text').toggleAttribute('disabled', running || !usable('prompt'));
     $('ai-lang').toggleAttribute('disabled', running || !usable('detector'));
-    $('ai-translate').toggleAttribute('disabled', running || !usable('translator'));
+    $('ai-translate').toggleAttribute(
+      'disabled',
+      running || !(usable('translator') || aiEnabled()),
+    );
   }
 
   async function refreshAvailability() {
@@ -305,16 +315,40 @@ export function setupAiPanel(deps: AiPanelDeps) {
     });
 
   async function translateAll(signal: AbortSignal) {
-    const translator = await getTranslator(progress('翻訳'));
-    const done = await translateTexts(
-      deps.englishTexts(),
-      (text) => translator.translate(text, { signal }),
-      translations,
-      {
-        signal,
-        onProgress: (count, total) => status(`英語のメッセージを翻訳中… ${count}/${total}`),
-      },
-    );
+    if (!availability) await refreshAvailability().catch(() => undefined);
+    const builtIn =
+      !!availability &&
+      availability.translator !== 'unavailable' &&
+      availability.translator !== 'unsupported';
+    const onProgress = (count: number, total: number) =>
+      status(`英語のメッセージを翻訳中… ${count}/${total}`);
+    let done: number;
+    if (builtIn) {
+      const translator = await getTranslator(progress('翻訳'));
+      done = await translateTexts(
+        deps.englishTexts(),
+        (text) => translator.translate(text, { signal }),
+        translations,
+        { signal, onProgress },
+      );
+    } else {
+      // Translator APIのない環境（Arcなど）では、設定したAIでまとめて翻訳します。
+      if (!aiEnabled())
+        throw new Error('翻訳に使えるAIがありません。設定タブでAIを設定してください。');
+      const session = await getPromptSession('text', progress('AI'));
+      done = await translateWithAi(
+        deps.englishTexts(),
+        (batch) =>
+          promptJson<TranslationResponse>(
+            session,
+            translationPromptText(batch),
+            TRANSLATION_SCHEMA,
+            signal,
+          ),
+        translations,
+        { signal, onProgress },
+      );
+    }
     deps.rerender();
     return done
       ? `${done}件のメッセージを日本語に翻訳しました。`
@@ -367,6 +401,11 @@ export function setupAiPanel(deps: AiPanelDeps) {
       for (const [kind, list] of snapshot?.results ?? []) results.set(kind, list);
       render();
       status(snapshot?.status ?? '');
+    },
+    /** 英語のメッセージを翻訳し、結果のメッセージを返します（HTML・CSS検査の画面から使います）。 */
+    async translate() {
+      await run('translate', translateAll);
+      return $('ai-status').textContent ?? '';
     },
     /** 検査やW3C検査の後、翻訳モデルが利用可能なら自動で翻訳します。 */
     autoTranslate() {

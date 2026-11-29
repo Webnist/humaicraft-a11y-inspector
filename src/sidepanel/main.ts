@@ -484,6 +484,10 @@ function renderValidator() {
     : '';
   $('validator-filters').hidden = validator.length === 0;
   $('count-html').textContent = validator.length ? String(errors) : '';
+  // 英語のメッセージが残っているときだけ翻訳ボタンを表示します（CSSは日本語で返ります）。
+  $('validate-translate').hidden = !all.some(
+    ({ message }) => /[A-Za-z]{2,}/.test(message.message) && !aiPanel.translated(message.message),
+  );
   const groups = groupMessages(visible);
   renderGroupList(
     $('validator-results'),
@@ -494,14 +498,15 @@ function renderValidator() {
         severity: VALIDATOR_TONE[group.type],
         summary: [
           text('span', VALIDATOR_LABELS[group.type], 'badge'),
-          text('span', group.message, 'group-title'),
+          // 翻訳済みなら見出しは日本語にし、原文は開いたときに表示します。
+          text('span', aiPanel.translated(group.message) ?? group.message, 'group-title'),
           text('span', `${group.items.length}件`, 'group-count'),
         ],
         body: () => {
           const nodes: HTMLElement[] = [];
-          if (first.explanation) nodes.push(text('p', `日本語補足: ${first.explanation}`));
-          const translated = aiPanel.translated(group.message);
-          if (translated) nodes.push(text('p', `機械翻訳: ${translated}`, 'translation'));
+          if (aiPanel.translated(group.message))
+            nodes.push(text('p', `原文: ${group.message}`, 'translation'));
+          if (first.explanation) nodes.push(text('p', `補足: ${first.explanation}`));
           const list = document.createElement('ol');
           list.className = 'instances';
           list.append(
@@ -1555,6 +1560,16 @@ $('clear').addEventListener('click', () => {
   );
 });
 $('reset-results').addEventListener('click', () => void clearResults());
+$('validate-translate').addEventListener('click', async () => {
+  const button = $<HTMLButtonElement>('validate-translate');
+  button.disabled = true;
+  setStatus('英語のメッセージを日本語に翻訳しています…');
+  try {
+    setStatus(await aiPanel.translate());
+  } finally {
+    button.disabled = false;
+  }
+});
 $('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
 $('validate-css').addEventListener('click', () =>
   runCssValidator().catch((e) => setStatus(errorText(e))),

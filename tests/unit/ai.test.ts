@@ -13,7 +13,13 @@ import {
   linkResults,
 } from '../../src/ai/clarity';
 import { baseLanguage, evaluateLanguage } from '../../src/ai/language';
-import { translateTexts } from '../../src/ai/translate';
+import {
+  applyTranslations,
+  pendingTexts,
+  translateTexts,
+  translateWithAi,
+  translationPromptText,
+} from '../../src/ai/translate';
 import { hasBuiltInAI, nanoPromptJson, parseJson } from '../../src/ai/runtime';
 import { chunk } from '../../src/ai/results';
 import type { LanguageModelSession } from '../../src/ai/types';
@@ -266,5 +272,45 @@ describe('AI実行の共通処理', () => {
       ],
     );
     expect(csv).toContain('AI（推測）');
+  });
+});
+
+describe('AIでの翻訳（Translator APIがない環境）', () => {
+  it('英字を含み、日本語を含まない未翻訳の文字列だけを重複なく対象にする', () => {
+    const cache = new Map([['Done', '完了']]);
+    expect(
+      pendingTexts([' Missing alt ', 'Missing alt', '日本語の指摘 abc', '123', 'Done'], cache),
+    ).toEqual(['Missing alt']);
+  });
+  it('番号付きの一覧と件数を質問文に含める', () => {
+    const prompt = translationPromptText(['Duplicate ID “a”.', 'Stray end tag “div”.']);
+    expect(prompt).toContain('2件の訳文');
+    expect(prompt).toContain('1. Duplicate ID “a”.');
+    expect(prompt).toContain('2. Stray end tag “div”.');
+  });
+  it('応答の件数が一致するときだけ反映し、空の訳文は使わない', () => {
+    const cache = new Map<string, string>();
+    expect(applyTranslations(['a b', 'c d'], { translations: ['訳1'] }, cache)).toBe(0);
+    expect(applyTranslations(['a b', 'c d'], { translations: ['訳1', ' '] }, cache)).toBe(1);
+    expect(cache).toEqual(new Map([['a b', '訳1']]));
+    expect(applyTranslations(['e f'], { translations: 'x' }, cache)).toBe(0);
+  });
+  it('指定の件数ごとにまとめて翻訳し、進捗を知らせる', async () => {
+    const cache = new Map<string, string>();
+    const batches: string[][] = [];
+    const progress: number[] = [];
+    const done = await translateWithAi(
+      ['aa 1', 'bb 2', 'cc 3'],
+      async (batch) => {
+        batches.push(batch);
+        return { translations: batch.map((text) => `訳:${text}`) };
+      },
+      cache,
+      { batchSize: 2, onProgress: (count) => progress.push(count) },
+    );
+    expect(done).toBe(3);
+    expect(batches).toEqual([['aa 1', 'bb 2'], ['cc 3']]);
+    expect(progress).toEqual([2, 3]);
+    expect(cache.get('cc 3')).toBe('訳:cc 3');
   });
 });
