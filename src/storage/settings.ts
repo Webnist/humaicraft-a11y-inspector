@@ -1,4 +1,16 @@
 import type { SanitizeOptions } from '../content/sanitizer';
+
+/** 画面の文字サイズ（基準のpx） */
+export const FONT_SIZES = {
+  small: { label: '小', px: 12 },
+  medium: { label: '標準', px: 14 },
+  large: { label: '大', px: 16 },
+  xlarge: { label: '特大', px: 18 },
+  xxlarge: { label: '最大', px: 20 },
+} as const;
+export type FontSize = keyof typeof FONT_SIZES;
+export const isFontSize = (value: unknown): value is FontSize =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(FONT_SIZES, value);
 export interface Settings {
   validatorEndpoint: string;
   validatorMode: 'dom' | 'source' | 'both';
@@ -10,6 +22,8 @@ export interface Settings {
   ignoredRuleLabels: Record<string, string>;
   /** 検査後に英語のメッセージをTranslator APIで自動翻訳する */
   aiTranslate: boolean;
+  /** サイドパネルの文字サイズ */
+  fontSize: FontSize;
 }
 export const DEFAULT_SETTINGS: Settings = {
   validatorEndpoint: 'https://validator.w3.org/nu/?out=json',
@@ -29,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ignoredRules: [],
   ignoredRuleLabels: {},
   aiTranslate: true,
+  fontSize: 'medium',
 };
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get('settings');
@@ -43,6 +58,7 @@ export async function loadSettings(): Promise<Settings> {
       ? partial.ignoredRules.filter((id): id is string => typeof id === 'string')
       : [],
     ignoredRuleLabels: { ...partial.ignoredRuleLabels },
+    fontSize: isFontSize(partial.fontSize) ? partial.fontSize : DEFAULT_SETTINGS.fontSize,
   };
 }
 export const saveSettings = (settings: Settings) => chrome.storage.local.set({ settings });

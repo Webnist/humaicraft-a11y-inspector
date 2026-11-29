@@ -25,6 +25,7 @@
   --highlight: #fff4cc;
   --shadow: 0 1px 2px rgb(16 24 40 / 0.06);
   --radius: 8px;
+  /* 基準の文字サイズ。設定の「文字サイズ」でhtml要素のfont-sizeを変更し、remで全体を拡大縮小します。 */
   font:
     14px/1.55 system-ui,
     -apple-system,
@@ -80,15 +81,15 @@ main {
   padding: 14px;
 }
 h2 {
-  font-size: 17px;
+  font-size: 1.2143rem;
   margin: 0 0 8px;
 }
 h3 {
-  font-size: 15px;
+  font-size: 1.0714rem;
   margin: 18px 0 6px;
 }
 h4 {
-  font-size: 14px;
+  font-size: 1rem;
   margin: 0 0 4px;
 }
 a {
@@ -96,7 +97,7 @@ a {
 }
 .hint {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 0.9286rem;
   margin: 4px 0;
 }
 .summary {
@@ -120,7 +121,7 @@ code,
 }
 .app-header h1 {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.8571rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   margin: 0 0 6px;
@@ -129,18 +130,18 @@ code,
   margin: 0;
 }
 .page-title {
-  font-size: 15px;
+  font-size: 1.0714rem;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 .app-header .url {
-  font-size: 12px;
+  font-size: 0.8571rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 #status {
-  font-size: 13px;
+  font-size: 0.9286rem;
   margin: 8px 0 0;
 }
 #status:empty {
@@ -212,7 +213,7 @@ a:focus-visible {
 .filters label {
   display: grid;
   flex: 1 1 120px;
-  font-size: 13px;
+  font-size: 0.9286rem;
   gap: 3px;
 }
 .link-button {
@@ -275,7 +276,7 @@ a:focus-visible {
   border-radius: 6px;
   color: var(--text-muted);
   flex: 1 1 0;
-  font-size: 13px;
+  font-size: 0.9286rem;
   font-weight: 600;
   padding: 6px 4px;
 }
@@ -297,7 +298,7 @@ a:focus-visible {
   border-radius: 999px;
   color: var(--text-muted);
   display: inline-block;
-  font-size: 11px;
+  font-size: 0.7857rem;
   font-weight: 700;
   line-height: 1.6;
   margin-inline-start: 5px;
@@ -377,7 +378,7 @@ details.block[open] > summary {
 }
 .steps span {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 0.9286rem;
 }
 .tiles {
   display: grid;
@@ -400,13 +401,13 @@ details.block[open] > summary {
   width: 100%;
 }
 .tile strong {
-  font-size: 22px;
+  font-size: 1.5714rem;
   line-height: 1.2;
   order: -1;
 }
 .tile span {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.8571rem;
 }
 .tile[data-severity='critical'],
 .tile[data-severity='serious'] {
@@ -492,7 +493,7 @@ dd {
   padding: 10px 12px;
 }
 .card h3 {
-  font-size: 14px;
+  font-size: 1rem;
   margin: 4px 0;
 }
 .card p {
@@ -503,13 +504,13 @@ dd {
   border-radius: 999px;
   color: var(--neutral);
   display: inline-block;
-  font-size: 12px;
+  font-size: 0.8571rem;
   font-weight: 700;
   padding: 1px 8px;
 }
 .category {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.8571rem;
   margin-inline-start: 6px;
 }
 .card[data-severity='critical'],
@@ -545,7 +546,7 @@ dd {
   border-left-color: var(--success);
 }
 .card .actions button {
-  font-size: 13px;
+  font-size: 0.9286rem;
   padding: 4px 9px;
 }
 .card a {
@@ -557,7 +558,7 @@ dd {
 #sanitize-preview pre {
   background: var(--surface-2);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 0.8571rem;
   max-height: 150px;
   overflow: auto;
   padding: 7px;
@@ -595,7 +596,7 @@ dd {
   color: var(--text-muted);
   display: flex;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 0.9286rem;
   gap: 4px 12px;
   margin: 8px 0 4px;
 }
@@ -646,7 +647,7 @@ dd {
 }
 .group-count {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.8571rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -680,7 +681,7 @@ dd {
 }
 .instances .actions button,
 .group-body > .actions button {
-  font-size: 13px;
+  font-size: 0.9286rem;
   padding: 4px 9px;
 }
 
@@ -694,7 +695,7 @@ dd {
   border-radius: 999px;
   color: var(--accent);
   display: inline-block;
-  font-size: 12px;
+  font-size: 0.8571rem;
   font-weight: 700;
   margin-right: 8px;
   padding: 1px 8px;
@@ -853,7 +854,7 @@ dialog::backdrop {
   background: rgb(15 23 42 / 0.55);
 }
 dialog h2 {
-  font-size: 16px;
+  font-size: 1.1429rem;
   margin: 0 0 8px;
 }
 #confirm-message {
@@ -865,4 +866,11 @@ dialog h2 {
     scroll-behavior: auto !important;
     transition: none !important;
   }
+}
+
+/* 設定: 表示 */
+.setting-field {
+  display: grid;
+  gap: 3px;
+  max-width: 240px;
 }

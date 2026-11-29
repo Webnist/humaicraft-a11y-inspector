@@ -45,6 +45,11 @@ const noAI = (item: string, reason: string): ManualDraft => ({
   details: [],
 });
 
+export interface ManualAiSnapshot {
+  drafts: ManualDraft[];
+  status: string;
+}
+
 export function setupManualAi(deps: ManualAiDeps) {
   let controller: AbortController | null = null;
   let drafts: ManualDraft[] = [];
@@ -237,6 +242,17 @@ export function setupManualAi(deps: ManualAiDeps) {
       drafts = [];
       render();
       status('');
+    },
+    /** タブ切り替え用: 現在の下書きを保存します。 */
+    snapshot(): ManualAiSnapshot {
+      return { drafts, status: $('manual-ai-status').textContent ?? '' };
+    },
+    /** タブ切り替え用: 保存した下書きを表示します（未保存ならリセットします）。 */
+    restore(snapshot?: ManualAiSnapshot) {
+      controller?.abort();
+      drafts = snapshot?.drafts ?? [];
+      render();
+      status(snapshot?.status ?? '');
     },
   };
 }

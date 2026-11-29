@@ -47,10 +47,17 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, value: string, clas
 const label = (summary: { id: string; name: string; level: string }) =>
   summary.level ? `${summary.id} ${summary.name}（${summary.level}）` : summary.name;
 
+export interface FullAuditSnapshot {
+  report: AiAuditReport | null;
+  status: string;
+}
+
 export function setupFullAudit(deps: FullAuditDeps) {
   let controller: AbortController | null = null;
   let report: AiAuditReport | null = null;
   let running = false;
+  // タブを切り替えたときに、前のタブで中止した実行の表示が残らないようにするための番号です。
+  let generation = 0;
   const status = (message: string) => ($('ai-full-status').textContent = message);
 
   function criterionCard(summary: CriterionSummary, showTarget: FullAuditDeps['showTarget']) {
@@ -175,6 +182,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
   }
 
   async function run() {
+    const current = ++generation;
     controller?.abort();
     controller = new AbortController();
     const { signal } = controller;
@@ -232,7 +240,8 @@ export function setupFullAudit(deps: FullAuditDeps) {
         `AI総合検査が完了しました。不適合の可能性 ${failed}基準、要確認 ${detected.length - failed}基準です。判定は推測のため、内容を確認してください。`,
       );
     } catch (error) {
-      status(isAbort(error) ? '中止しました。' : `AI総合検査に失敗しました: ${errorText(error)}`);
+      if (current === generation)
+        status(isAbort(error) ? '中止しました。' : `AI総合検査に失敗しました: ${errorText(error)}`);
     } finally {
       setRunning(false);
     }
@@ -263,9 +272,22 @@ export function setupFullAudit(deps: FullAuditDeps) {
     reset(abort: boolean) {
       if (running && !abort) return;
       if (running) cancel();
+      generation += 1;
       report = null;
       render();
       status('');
+    },
+    /** タブ切り替え用: 現在のレポートを保存します（実行中なら中止して途中までを保存します）。 */
+    snapshot(): FullAuditSnapshot {
+      return { report, status: running ? '' : ($('ai-full-status').textContent ?? '') };
+    },
+    /** タブ切り替え用: 保存したレポートを表示します（未保存ならリセットします）。 */
+    restore(snapshot?: FullAuditSnapshot) {
+      if (running) cancel();
+      generation += 1;
+      report = snapshot?.report ?? null;
+      render();
+      status(snapshot?.status ?? '');
     },
   };
 }

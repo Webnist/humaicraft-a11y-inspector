@@ -25,6 +25,13 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const AI_BATCH = 25;
 
+export interface ReadingSnapshot {
+  items: ReadingItem[];
+  orderResults: AuditResult[];
+  aiResults: AuditResult[];
+  status: string;
+}
+
 export function setupReadingPanel(deps: ReadingPanelDeps) {
   let items: ReadingItem[] = [];
   let orderResults: AuditResult[] = [];
@@ -241,6 +248,23 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
       $('reading-list').replaceChildren();
       $('reading-results').replaceChildren();
       status('');
+      updateButtons();
+    },
+    /** タブ切り替え用: 現在の読み上げ内容と指摘を保存します。 */
+    snapshot(): ReadingSnapshot {
+      return { items, orderResults, aiResults, status: $('reading-status').textContent ?? '' };
+    },
+    /** タブ切り替え用: 保存した内容を表示します（未保存ならリセットします）。 */
+    restore(snapshot?: ReadingSnapshot) {
+      stop();
+      controller?.abort();
+      items = snapshot?.items ?? [];
+      orderResults = snapshot?.orderResults ?? [];
+      aiResults = snapshot?.aiResults ?? [];
+      startIndex = 0;
+      renderList();
+      renderResults();
+      status(snapshot?.status ?? '');
       updateButtons();
     },
   };

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   addIgnoredRule,
   DEFAULT_SETTINGS,
+  FONT_SIZES,
+  isFontSize,
   removeIgnoredRule,
   withoutIgnored,
 } from '../../src/storage/settings';
@@ -28,5 +30,16 @@ describe('除外ルール', () => {
     const results = [{ ruleId: 'region' }, { ruleId: 'image-alt' }, { ruleId: 'region' }];
     expect(withoutIgnored(results, ['region'])).toEqual([{ ruleId: 'image-alt' }]);
     expect(withoutIgnored(results, [])).toBe(results);
+  });
+});
+
+describe('文字サイズの設定', () => {
+  it('既定は標準（14px）で、定義済みの値だけを受け付ける', () => {
+    expect(DEFAULT_SETTINGS.fontSize).toBe('medium');
+    expect(FONT_SIZES[DEFAULT_SETTINGS.fontSize].px).toBe(14);
+    expect(isFontSize('large')).toBe(true);
+    expect(isFontSize('huge')).toBe(false);
+    expect(isFontSize('toString')).toBe(false);
+    expect(isFontSize(16)).toBe(false);
   });
 });

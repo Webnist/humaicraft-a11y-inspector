@@ -6,6 +6,8 @@ import { permissionPattern, SEVERITY_LABELS, unsupportedPageReason } from '../sh
 import { sanitizeHtml } from '../content/sanitizer';
 import {
   addIgnoredRule,
+  FONT_SIZES,
+  isFontSize,
   loadSettings,
   removeIgnoredRule,
   saveSettings,
@@ -21,12 +23,12 @@ import {
 } from '../validator/css';
 import { auditToCsv, reportFileName, UTF8_BOM } from '../report/csv';
 import { download } from '../report/download';
-import { setupAiPanel } from './ai-panel';
+import { setupAiPanel, type AiPanelSnapshot } from './ai-panel';
 import { renderGroupList, type GroupView } from './groups';
 import { groupMessages, groupResults, type ResultGroup } from '../report/group';
-import { setupReadingPanel } from './reading-panel';
-import { setupManualAi } from './manual-ai';
-import { setupFullAudit } from './full-audit';
+import { setupReadingPanel, type ReadingSnapshot } from './reading-panel';
+import { setupManualAi, type ManualAiSnapshot } from './manual-ai';
+import { setupFullAudit, type FullAuditSnapshot } from './full-audit';
 import { draftMemo, type ManualDraft } from '../ai/manual';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
@@ -59,6 +61,8 @@ let windowId: number | undefined;
 let focusRecording = false;
 /** 手動確認チェックリストで「未確認」以外にした項目数（現在のページ） */
 let manualDone = 0;
+/** 確認アシスタントの最新の結果（タブ切り替え時の保存用） */
+let manualAutomation: ManualAutomationResult[] = [];
 const manualItems = [
   'Tabキーですべての操作要素へ移動できる',
   'フォーカス順が視覚順と一致している',
@@ -90,9 +94,18 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, value: string, clas
 function setStatus(value: string) {
   $('status').textContent = value;
 }
+let busy = false;
+/** 検査中にタブが切り替わったら、検査が終わってから切り替えます。 */
+let pendingSwitch = false;
 function setBusy(value: boolean) {
+  busy = value;
   for (const id of ['audit', 'validate', 'validate-css']) $(id).toggleAttribute('disabled', value);
   document.body.setAttribute('aria-busy', String(value));
+  if (!value && pendingSwitch) {
+    pendingSwitch = false;
+    // 検査の後処理（結果の表示・メッセージ）が終わってから切り替えます。
+    setTimeout(() => void switchToActiveTab(), 0);
+  }
 }
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function showPageInfo(tab: chrome.tabs.Tab) {
@@ -889,6 +902,7 @@ async function renderManual() {
   $('manual-list').replaceChildren(...nodes);
 }
 function renderManualAutomation(results: ManualAutomationResult[]) {
+  manualAutomation = results;
   $('manual-automation-results').replaceChildren(
     ...results.map((result) => {
       const article = document.createElement('article');
@@ -1026,6 +1040,7 @@ function setupTabs() {
 function resetResults(message: string) {
   page = null;
   validator = [];
+  manualAutomation = [];
   if (focusRecording) setFocusRecording(false);
   $('audit').textContent = 'ページを検査';
   for (const id of [
@@ -1059,19 +1074,90 @@ function resetResults(message: string) {
   if (isShown($('manual'))) void renderManual();
   else void refreshManualProgress();
 }
+interface TabState {
+  page: PageAudit;
+  validator: ValidatorRun[];
+  manualAutomation: ManualAutomationResult[];
+  manualStatus: string;
+  ai: AiPanelSnapshot;
+  reading: ReadingSnapshot;
+  manualAi: ManualAiSnapshot;
+  fullAudit: FullAuditSnapshot;
+}
+/** タブごとの検査結果（サイドパネルを閉じるまで保持します） */
+const tabStates = new Map<number, TabState>();
+function saveTabState() {
+  if (tabId === undefined) return;
+  if (!page) {
+    tabStates.delete(tabId);
+    return;
+  }
+  tabStates.set(tabId, {
+    page,
+    validator,
+    manualAutomation,
+    manualStatus: $('manual-assistant-status').textContent ?? '',
+    ai: aiPanel.snapshot(),
+    reading: readingPanel.snapshot(),
+    manualAi: manualAi.snapshot(),
+    fullAudit: fullAudit.snapshot(),
+  });
+}
+function restoreTabState(state: TabState) {
+  page = state.page;
+  validator = state.validator;
+  if (focusRecording) setFocusRecording(false);
+  $('audit').textContent = '再検査';
+  $('sanitize-preview').hidden = true;
+  aiPanel.restore(state.ai);
+  readingPanel.restore(state.reading);
+  manualAi.restore(state.manualAi);
+  fullAudit.restore(state.fullAudit);
+  renderManualAutomation(state.manualAutomation);
+  $('manual-assistant-status').textContent = state.manualStatus;
+  renderValidator();
+  render();
+  if (isShown($('manual'))) void renderManual();
+  else void refreshManualProgress();
+}
+/** 表示中のタブへ対象を切り替えます。検査済みのタブなら、そのタブの結果を表示します。 */
+async function switchToActiveTab() {
+  saveTabState();
+  try {
+    await activeTab();
+  } catch (error) {
+    setStatus(errorText(error));
+    return;
+  }
+  if (tabId === undefined) return;
+  const saved = tabStates.get(tabId);
+  if (saved) {
+    restoreTabState(saved);
+    setStatus(
+      `このタブの検査結果（${new Date(saved.page.checkedAt).toLocaleTimeString()}に検査）を表示しています。`,
+    );
+  } else resetResults('このタブは未検査です。「ページを検査」で検査してください。');
+}
 function watchTabs() {
-  // Side Panelでは表示中のタブが切り替わったら対象も切り替えます。
+  // Side Panelでは表示中のタブが切り替わったら対象も切り替え、検査結果はタブごとに保持します。
   // Arcの専用タブ（targetTabId指定）では起動元タブを固定で対象にします。
   chrome.tabs.onActivated.addListener((info) => {
     if (fixedTarget || (windowId !== undefined && info.windowId !== windowId)) return;
-    void activeTab()
-      .then(() =>
-        resetResults('表示中のタブが切り替わりました。「ページを検査」で検査してください。'),
-      )
-      .catch((error) => setStatus(errorText(error)));
+    if (info.tabId === tabId) return;
+    if (busy) {
+      pendingSwitch = true;
+      setStatus('検査が終わったら、表示中のタブに切り替えます。');
+      return;
+    }
+    void switchToActiveTab();
   });
+  chrome.tabs.onRemoved.addListener((removedTabId) => tabStates.delete(removedTabId));
   chrome.tabs.onUpdated.addListener((updatedTabId, change, tab) => {
-    if (updatedTabId !== tabId) return;
+    // 裏のタブが再読み込み・移動したら、そのタブの保存済みの結果は使えないため破棄します。
+    if (updatedTabId !== tabId) {
+      if (change.status === 'loading') tabStates.delete(updatedTabId);
+      return;
+    }
     if (change.status === 'loading' && page)
       resetResults('ページが再読み込みまたは移動されました。もう一度検査してください。');
     if (change.title || change.url) {
@@ -1079,8 +1165,26 @@ function watchTabs() {
     }
   });
 }
+function applyFontSize(size: keyof typeof FONT_SIZES) {
+  document.documentElement.style.fontSize = `${FONT_SIZES[size].px}px`;
+}
 async function setupSettings() {
   settings = await loadSettings();
+  applyFontSize(settings.fontSize);
+  const fontSelect = $<HTMLSelectElement>('font-size');
+  fontSelect.replaceChildren(
+    ...Object.entries(FONT_SIZES).map(
+      ([value, { label, px }]) => new Option(`${label}（${px}px）`, value),
+    ),
+  );
+  fontSelect.value = settings.fontSize;
+  // 文字サイズは選んだ時点で反映・保存します（見ながら調整できるように）。
+  fontSelect.addEventListener('change', () => {
+    if (!isFontSize(fontSelect.value)) return;
+    settings = { ...settings, fontSize: fontSelect.value };
+    applyFontSize(settings.fontSize);
+    void saveSettings(settings);
+  });
   $('endpoint').setAttribute('value', settings.validatorEndpoint);
   $<HTMLSelectElement>('validator-mode').value = settings.validatorMode;
   $<HTMLInputElement>('confirm-send').checked = settings.confirmBeforeSend;

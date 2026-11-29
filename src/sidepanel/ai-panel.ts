@@ -57,6 +57,11 @@ const STATUS_LABELS: Record<FeatureStatus, string> = {
 
 type CheckKind = 'alt' | 'text' | 'lang';
 
+export interface AiPanelSnapshot {
+  results: [CheckKind, AuditResult[]][];
+  status: string;
+}
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -351,6 +356,19 @@ export function setupAiPanel(deps: AiPanelDeps) {
       pendingImageOrigins = [];
       render();
       status('');
+    },
+    /** タブ切り替え用: 現在の結果を保存します。 */
+    snapshot(): AiPanelSnapshot {
+      return { results: [...results.entries()], status: $('ai-status').textContent ?? '' };
+    },
+    /** タブ切り替え用: 保存した結果を表示します（未保存ならリセットします）。 */
+    restore(snapshot?: AiPanelSnapshot) {
+      controller?.abort();
+      results.clear();
+      pendingImageOrigins = [];
+      for (const [kind, list] of snapshot?.results ?? []) results.set(kind, list);
+      render();
+      status(snapshot?.status ?? '');
     },
     /** 検査やW3C検査の後、翻訳モデルが利用可能なら自動で翻訳します。 */
     autoTranslate() {

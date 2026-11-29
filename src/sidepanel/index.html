@@ -366,6 +366,13 @@
 
       <section id="settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
         <h2>設定</h2>
+        <section aria-labelledby="display-settings-heading" class="panel-block">
+          <h3 id="display-settings-heading">表示</h3>
+          <label class="setting-field"
+            >文字サイズ<select id="font-size" aria-describedby="font-size-hint"></select
+          ></label>
+          <p id="font-size-hint" class="hint">選んだ時点で反映され、保存されます。</p>
+        </section>
         <form id="settings-form" class="panel-block">
           <h3>W3C検査</h3>
           <label>Validatorエンドポイント<input id="endpoint" type="url" required /></label
