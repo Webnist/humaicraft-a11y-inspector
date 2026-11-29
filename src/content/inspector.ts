@@ -124,6 +124,17 @@ function listen() {
       case 'WAI_PING':
         sendResponse({ ok: true });
         return;
+      case 'WAI_AXE_RULE_TAGS':
+        // Lighthouseのアクセシビリティ監査（axe-coreのルール）をWCAGの達成基準に対応づけるために使います。
+        sendResponse({
+          ok: true,
+          data: Object.fromEntries(
+            axe
+              .getRules()
+              .map((rule) => [rule.ruleId, rule.tags.filter((tag) => /^wcag\d/.test(tag))]),
+          ),
+        });
+        return;
       case 'WAI_AUDIT':
         auditOnce()
           .then((data) => sendResponse({ ok: true, data }))

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  lighthouseAccessibilityResults,
+  lighthouseOverview,
   criterionIds,
   criterionPromptText,
   groupFindings,
@@ -10,6 +12,7 @@ import {
 } from '../../src/ai/report';
 import type { ManualDraft } from '../../src/ai/manual';
 import type { AuditResult } from '../../src/types/audit';
+import type { LighthouseFinding, LighthouseSummary } from '../../src/lighthouse/normalize';
 
 const finding = (
   title: string,
@@ -105,5 +108,96 @@ describe('AI総合検査のプロンプトとレポート', () => {
       '| 1.1.1 非テキストコンテンツ（A） | 不適合の可能性 | 2件 | ロゴ\\|画像が読まれません |',
     );
     expect(markdown).toContain('- 4.1.3 ステータスメッセージ（AA）');
+  });
+});
+
+describe('Lighthouseの結果をAI総合検査に含める', () => {
+  const lh = (
+    auditId: string,
+    lighthouseCategory: string,
+    severity: AuditResult['severity'] = 'serious',
+  ): LighthouseFinding => ({
+    id: `${auditId}-${Math.random()}`,
+    ruleId: `lighthouse-${auditId}`,
+    auditId,
+    lighthouseCategory,
+    category: 'lighthouse',
+    severity,
+    title: `${auditId}（カテゴリ）`,
+    description: '',
+  });
+  const summary: LighthouseSummary = {
+    source: 'psi',
+    url: 'https://example.com/',
+    fetchedAt: '2026-11-29T00:00:00.000Z',
+    formFactor: 'mobile',
+    lighthouseVersion: '12.8.0',
+    categories: [
+      { id: 'performance', title: 'パフォーマンス', score: 42 },
+      { id: 'accessibility', title: 'ユーザー補助', score: 88 },
+      { id: 'seo', title: 'SEO', score: null },
+    ],
+    metrics: [],
+    findings: [],
+    warnings: [],
+  };
+  const findings = [
+    lh('image-alt', 'accessibility'),
+    lh('unused-css-rules', 'performance', 'moderate'),
+    lh('render-blocking-resources', 'performance'),
+    lh('render-blocking-resources', 'performance'),
+    lh('document-title', 'seo'),
+  ];
+
+  it('アクセシビリティの監査だけを、axe-coreのルール情報からWCAGに対応づける', () => {
+    const results = lighthouseAccessibilityResults(findings, {
+      'image-alt': ['wcag2a', 'wcag111'],
+    });
+    expect(results.map((result) => [result.ruleId, result.wcag])).toEqual([
+      ['lighthouse-image-alt', ['wcag2a', 'wcag111']],
+    ]);
+    const { detected } = summarizeByCriterion(results);
+    expect(detected[0]).toMatchObject({ id: '1.1.1', verdict: '不適合の可能性' });
+  });
+  it('ルール情報がない監査はWCAGなし（その他）として扱う', () => {
+    const [result] = lighthouseAccessibilityResults(findings, {});
+    expect(result.wcag).toEqual([]);
+  });
+  it('スコアと、アクセシビリティ以外の改善項目を重大度順・件数付きでまとめる', () => {
+    const overview = lighthouseOverview(summary, findings);
+    expect(overview.categories).toEqual([
+      { title: 'パフォーマンス', score: 42 },
+      { title: 'ユーザー補助', score: 88 },
+      { title: 'SEO', score: null },
+    ]);
+    expect(overview.issues).toEqual([
+      {
+        category: 'パフォーマンス',
+        title: 'render-blocking-resources',
+        severity: 'serious',
+        count: 2,
+      },
+      { category: 'SEO', title: 'document-title', severity: 'serious', count: 1 },
+      { category: 'パフォーマンス', title: 'unused-css-rules', severity: 'moderate', count: 1 },
+    ]);
+  });
+  it('全体の質問文とMarkdownにLighthouseの節を含める', () => {
+    const overview = lighthouseOverview(summary, findings);
+    expect(overallPromptText({ title: 't', url: 'u' }, [], 55, overview)).toContain(
+      'Lighthouseのスコア（参考、100点満点）: パフォーマンス 42、ユーザー補助 88、SEO –',
+    );
+    const markdown = reportToMarkdown({
+      url: 'https://example.com/',
+      title: '例',
+      createdAt: '2026-11-29T00:00:00.000Z',
+      detected: [],
+      undetected: [],
+      drafts: [],
+      notes: [],
+      lighthouse: overview,
+    });
+    expect(markdown).toContain('## Lighthouse（参考）');
+    expect(markdown).toContain('| パフォーマンス | 42 |');
+    expect(markdown).toContain('- [深刻] パフォーマンス: render-blocking-resources ×2');
   });
 });

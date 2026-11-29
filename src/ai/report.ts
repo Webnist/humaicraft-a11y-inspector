@@ -1,5 +1,7 @@
 import type { AuditResult, AuditSeverity } from '../types/audit';
 import type { ManualDraft } from './manual';
+import type { LighthouseFinding, LighthouseSummary } from '../lighthouse/normalize';
+import { SEVERITY_RANK } from '../report/group';
 
 /** WCAG 2.2 レベルA・AAの達成基準（4.1.1は2.2で削除）。名称はW3C日本語訳・JIS X 8341-3に準拠。 */
 export const WCAG_CRITERIA: { id: string; name: string; level: 'A' | 'AA' }[] = [
@@ -239,7 +241,16 @@ export function overallPromptText(
   page: { title: string; url: string },
   detected: CriterionSummary[],
   undetectedCount: number,
+  lighthouse?: LighthouseOverview,
 ): string {
+  const lighthouseLines = lighthouse
+    ? [
+        `Lighthouseのスコア（参考、100点満点）: ${scoreText(lighthouse)}`,
+        ...lighthouse.issues
+          .slice(0, 5)
+          .map((issue) => `- Lighthouse・${issue.category}: ${issue.title}`),
+      ]
+    : [];
   return [
     `Webページ「${page.title}」（${page.url}）のアクセシビリティ検査結果を、WCAG 2.2の達成基準ごとにまとめたものです。`,
     ...detected
@@ -249,12 +260,75 @@ export function overallPromptText(
           `- ${summary.level ? `${summary.id} ${summary.name}` : summary.name}: ${summary.verdict}（指摘候補${summary.findings.length}件）${summary.summary ? ` ${summary.summary}` : ''}`,
       ),
     `自動では問題が見つからなかった達成基準: ${undetectedCount}件（人による確認が必要）`,
+    ...lighthouseLines,
     '',
     'summaryには、このページ全体のアクセシビリティの状況を、制作チーム向けに3〜4文で書いてください。',
     'prioritiesには、最初に取り組むべき対応を重要な順に3件まで、それぞれ1文で書いてください。',
     '自動検査とAIの推測に基づくため、断定せず、最終判断は人が行う前提で書いてください。',
+    ...(lighthouse
+      ? [
+          'Lighthouseのパフォーマンス・SEOなどは参考情報です。アクセシビリティへの影響があるものだけ触れてください。',
+        ]
+      : []),
   ].join('\n');
 }
+
+/** AI総合検査に含めるLighthouseの概要（スコアと、WCAG以外のカテゴリの主な改善項目） */
+export interface LighthouseOverview {
+  source: 'psi' | 'json';
+  url: string;
+  formFactor: string;
+  fetchedAt: string;
+  categories: { title: string; score: number | null }[];
+  /** パフォーマンス・ベストプラクティス・SEOの改善項目（アクセシビリティは達成基準ごとの集計に含めます） */
+  issues: { category: string; title: string; severity: AuditResult['severity']; count: number }[];
+}
+
+/** Lighthouseのアクセシビリティの指摘に、axe-coreのルール情報からWCAGのタグを付けます。 */
+export function lighthouseAccessibilityResults(
+  findings: LighthouseFinding[],
+  ruleTags: Record<string, string[]>,
+): AuditResult[] {
+  return findings
+    .filter((finding) => finding.lighthouseCategory === 'accessibility')
+    .map((finding) => ({ ...finding, wcag: ruleTags[finding.auditId] ?? [] }));
+}
+
+const LIGHTHOUSE_ISSUE_LIMIT = 15;
+
+export function lighthouseOverview(
+  summary: LighthouseSummary,
+  findings: LighthouseFinding[],
+): LighthouseOverview {
+  const titles = new Map(summary.categories.map((category) => [category.id, category.title]));
+  const issues = new Map<string, LighthouseOverview['issues'][number]>();
+  for (const finding of findings) {
+    if (finding.lighthouseCategory === 'accessibility') continue;
+    const issue = issues.get(finding.auditId);
+    if (issue) issue.count += 1;
+    else
+      issues.set(finding.auditId, {
+        category: titles.get(finding.lighthouseCategory) ?? finding.lighthouseCategory,
+        // 指摘のタイトルにはカテゴリ名が付いているため、表では外します。
+        title: finding.title.replace(/（[^（）]*）$/, ''),
+        severity: finding.severity,
+        count: 1,
+      });
+  }
+  return {
+    source: summary.source,
+    url: summary.url,
+    formFactor: summary.formFactor,
+    fetchedAt: summary.fetchedAt,
+    categories: summary.categories.map(({ title, score }) => ({ title, score })),
+    issues: [...issues.values()]
+      .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+      .slice(0, LIGHTHOUSE_ISSUE_LIMIT),
+  };
+}
+
+const scoreText = (overview: LighthouseOverview) =>
+  overview.categories.map((category) => `${category.title} ${category.score ?? '–'}`).join('、');
 
 export interface AiAuditReport {
   url: string;
@@ -265,6 +339,7 @@ export interface AiAuditReport {
   undetected: { id: string; name: string; level: string }[];
   drafts: ManualDraft[];
   notes: string[];
+  lighthouse?: LighthouseOverview;
 }
 
 const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
@@ -310,6 +385,34 @@ export function reportToMarkdown(report: AiAuditReport): string {
     for (const draft of summary.drafts)
       lines.push(`- [手動確認の下書き: ${draft.status}] ${draft.summary}`);
     lines.push('');
+  }
+  if (report.lighthouse) {
+    const lighthouse = report.lighthouse;
+    lines.push(
+      '## Lighthouse（参考）',
+      '',
+      `- 取得元: ${lighthouse.source === 'psi' ? 'PageSpeed Insights' : 'Lighthouse JSONの読み込み'}${lighthouse.formFactor ? `（${lighthouse.formFactor === 'mobile' ? 'モバイル' : lighthouse.formFactor === 'desktop' ? 'デスクトップ' : lighthouse.formFactor}）` : ''}`,
+      `- 実行日時: ${new Date(lighthouse.fetchedAt).toLocaleString('ja-JP')}`,
+      `- URL: ${lighthouse.url}`,
+      '- アクセシビリティの監査は、達成基準ごとの判定候補に含めています（axe-coreと重複する指摘を除く）。',
+      '',
+      '| カテゴリ | スコア |',
+      '| --- | --- |',
+      ...lighthouse.categories.map(
+        (category) => `| ${cell(category.title)} | ${category.score ?? '–'} |`,
+      ),
+      '',
+    );
+    if (lighthouse.issues.length)
+      lines.push(
+        '### パフォーマンス・ベストプラクティス・SEOの主な改善項目',
+        '',
+        ...lighthouse.issues.map(
+          (issue) =>
+            `- [${SEVERITY_NAMES[issue.severity]}] ${issue.category}: ${issue.title}${issue.count > 1 ? ` ×${issue.count}` : ''}`,
+        ),
+        '',
+      );
   }
   lines.push(
     '## 自動では問題が見つからなかった達成基準',

@@ -30,6 +30,8 @@ import { setupReadingPanel, type ReadingSnapshot } from './reading-panel';
 import { setupManualAi, type ManualAiSnapshot } from './manual-ai';
 import { setupFullAudit, type FullAuditSnapshot } from './full-audit';
 import { setupLighthousePanel, type LighthouseSnapshot } from './lighthouse-panel';
+import { lighthouseAccessibilityResults, lighthouseOverview } from '../ai/report';
+import { sameDocumentUrl } from '../lighthouse/normalize';
 import { draftMemo, type ManualDraft } from '../ai/manual';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
@@ -101,7 +103,8 @@ let busy = false;
 let pendingSwitch = false;
 function setBusy(value: boolean) {
   busy = value;
-  for (const id of ['audit', 'validate', 'validate-css']) $(id).toggleAttribute('disabled', value);
+  for (const id of ['audit', 'validate', 'validate-css', 'reset-results'])
+    $(id).toggleAttribute('disabled', value);
   document.body.setAttribute('aria-busy', String(value));
   if (!value && pendingSwitch) {
     pendingSwitch = false;
@@ -701,8 +704,13 @@ function renderReport() {
   );
 }
 
-function confirmDialog(message: string, title = 'W3C Validatorへ送信しますか？'): Promise<boolean> {
+function confirmDialog(
+  message: string,
+  title = 'W3C Validatorへ送信しますか？',
+  okLabel = '送信する',
+): Promise<boolean> {
   $('confirm-title').textContent = title;
+  $('confirm-ok').textContent = okLabel;
   // Side Panelではwindow.confirm()が使えない場合があるため、dialog要素で確認します。
   const dialog = $<HTMLDialogElement>('confirm-dialog');
   $('confirm-message').textContent = message;
@@ -1192,6 +1200,19 @@ async function switchToActiveTab() {
       );
   } else resetResults('このタブは未検査です。「ページを検査」で検査してください。');
 }
+/** 表示中のタブの検査結果をすべて消します（手動確認のチェックリストはURLごとに保存しているため残します）。 */
+async function clearResults() {
+  if (!page && !lighthousePanel.summary()) return setStatus('クリアする結果はありません。');
+  const confirmed = await confirmDialog(
+    'このタブの検査結果（自動検査・W3C検査・Lighthouse・AI確認・読み上げ確認・AI総合検査）を消します。\n手動確認のチェックリストはURLごとに保存しているため消えません。',
+    '検査結果をクリアしますか？',
+    'クリアする',
+  );
+  if (!confirmed) return;
+  if (page) await send({ type: 'WAI_CLEAR' }).catch(() => undefined);
+  if (tabId !== undefined) tabStates.delete(tabId);
+  resetResults('検査結果をクリアしました。');
+}
 function watchTabs() {
   // Side Panelでは表示中のタブが切り替わったら対象も切り替え、検査結果はタブごとに保持します。
   // Arcの専用タブ（targetTabId指定）では起動元タブを固定で対象にします。
@@ -1385,6 +1406,27 @@ const fullAudit = setupFullAudit({
     settings.ignoredRules.length
       ? [`除外ルール${settings.ignoredRules.length}件に該当する指摘は含めていません。`]
       : [],
+  lighthouse: async () => {
+    const summary = lighthousePanel.summary();
+    if (!summary)
+      return {
+        results: [],
+        note: 'Lighthouseの結果は含めていません（「指摘」→「Lighthouse」で実行するとレポートに含めます）。',
+      };
+    if (page && summary.url && !sameDocumentUrl(summary.url, page.url))
+      return {
+        results: [],
+        note: `Lighthouseの結果は検査したページと異なるURL（${summary.url}）のため含めていません。`,
+      };
+    const findings = lighthousePanel.results();
+    // axe-coreのルール情報からWCAGのタグを取り出し、Lighthouseのアクセシビリティ監査を達成基準に対応づけます。
+    const response = (await send({ type: 'WAI_AXE_RULE_TAGS' }).catch(() => undefined)) as
+      { ok?: boolean; data?: Record<string, string[]> } | undefined;
+    return {
+      overview: lighthouseOverview(summary, findings),
+      results: lighthouseAccessibilityResults(findings, response?.ok ? (response.data ?? {}) : {}),
+    };
+  },
   aiPanel,
   readingPanel,
   manualAi,
@@ -1407,6 +1449,7 @@ $('clear').addEventListener('click', () => {
     '解除対象はありません。ページが更新された場合は、もう一度検査してください。',
   );
 });
+$('reset-results').addEventListener('click', () => void clearResults());
 $('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
 $('validate-css').addEventListener('click', () =>
   runCssValidator().catch((e) => setStatus(errorText(e))),

@@ -198,6 +198,11 @@ export function setupLighthousePanel(deps: LighthousePanelDeps) {
   );
   $('lighthouse-run').addEventListener('click', () => void runPsi());
   $('lighthouse-cancel').addEventListener('click', () => controller?.abort());
+  $('lighthouse-clear').addEventListener('click', () => {
+    summary = null;
+    render();
+    status('Lighthouseの結果をクリアしました。');
+  });
   const fileInput = $<HTMLInputElement>('lighthouse-file');
   $('lighthouse-file-button').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {

@@ -9,6 +9,7 @@ import {
   reportToMarkdown,
   summarizeByCriterion,
   type AiAuditReport,
+  type LighthouseOverview,
   type CriterionResponse,
   type CriterionSummary,
   type OverallResponse,
@@ -28,6 +29,12 @@ export interface FullAuditDeps {
   readingPanel: { collectAndReview: (signal: AbortSignal) => Promise<void>; cancel: () => void };
   manualAi: { run: () => Promise<ManualDraft[]>; cancel: () => void };
   showTarget: (selector: string, title: string) => Promise<void>;
+  /** Lighthouseの結果（未実行ならresultsは空で、noteに理由が入ります） */
+  lighthouse: () => Promise<{
+    overview?: LighthouseOverview;
+    results: AuditResult[];
+    note?: string;
+  }>;
   /** レポートが変わったとき（概要の表示更新用） */
   onChange?: () => void;
 }
@@ -121,6 +128,33 @@ export function setupFullAudit(deps: FullAuditDeps) {
       ),
       ...report.detected.map((summary) => criterionCard(summary, deps.showTarget)),
     );
+    if (report.lighthouse) {
+      const lighthouse = report.lighthouse;
+      const block = document.createElement('details');
+      block.className = 'block';
+      block.append(
+        text(
+          'summary',
+          `Lighthouse（参考）: ${lighthouse.categories.map((category) => `${category.title} ${category.score ?? '–'}`).join('・')}`,
+        ),
+        text(
+          'p',
+          'アクセシビリティの監査は、上の達成基準ごとの判定候補に含めています。パフォーマンス・ベストプラクティス・SEOの主な改善項目は次のとおりです。',
+          'hint',
+        ),
+      );
+      const list = document.createElement('ul');
+      list.append(
+        ...lighthouse.issues.map((issue) =>
+          text(
+            'li',
+            `${issue.category}: ${issue.title}${issue.count > 1 ? ` ×${issue.count}` : ''}`,
+          ),
+        ),
+      );
+      if (lighthouse.issues.length) block.append(list);
+      nodes.push(block);
+    }
     const undetected = document.createElement('details');
     undetected.append(
       text(
@@ -205,8 +239,14 @@ export function setupFullAudit(deps: FullAuditDeps) {
       const drafts = await deps.manualAi.run();
       signal.throwIfAborted();
       status('達成基準ごとにまとめています…（5/5）');
-      const { detected, undetected } = summarizeByCriterion(deps.results(), drafts);
+      const lighthouse = await deps.lighthouse();
+      signal.throwIfAborted();
+      const { detected, undetected } = summarizeByCriterion(
+        [...deps.results(), ...lighthouse.results],
+        drafts,
+      );
       const notes = [...deps.notes()];
+      if (lighthouse.note) notes.push(lighthouse.note);
       report = {
         url: page.url,
         title: page.title,
@@ -215,6 +255,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
         undetected: undetected.map(({ id, name, level }) => ({ id, name, level })),
         drafts,
         notes,
+        lighthouse: lighthouse.overview,
       };
       render();
       const session = await writeInsights(detected, signal, notes);
@@ -223,7 +264,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
         try {
           report.overall = await promptJson<OverallResponse>(
             session,
-            overallPromptText(page, detected, undetected.length),
+            overallPromptText(page, detected, undetected.length, lighthouse.overview),
             OVERALL_SCHEMA,
             signal,
           );
