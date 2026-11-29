@@ -290,10 +290,55 @@ export function inspectReducedMotion(collected: CollectedSheets, doc: Document =
   ];
 }
 
+const VIEWPORT_UNIT = /\d(?:[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+const SCALABLE_UNIT = /\d(?:r?em|px|pt|%|ex|ch|rlh|lh)\b/i;
+
+/**
+ * 画面・コンテナの幅だけで決まる文字サイズか（例: font-size: 3vw）。
+ * ブラウザの拡大では文字が大きくならないため、200%まで拡大できません（WCAG F94）。
+ * clamp(1rem, 2vw, 2rem)やcalc(1rem + 1vw)のようにrem等を組み合わせた指定は対象外です。
+ */
+export function viewportOnlyFontSize(d: Map<string, string>): string | undefined {
+  for (const value of [d.get('font-size'), d.get('font')]) {
+    if (value && VIEWPORT_UNIT.test(value) && !SCALABLE_UNIT.test(value.replace(/\/[^\s]+/, '')))
+      return value;
+  }
+  return undefined;
+}
+
+/** 1.4.4: 画面幅の単位だけで指定した文字サイズを検出します（ページ内の要素に一致するものだけ）。 */
+export function inspectFontSizes(collected: CollectedSheets, doc: Document = document) {
+  const out: AuditResult[] = [];
+  for (const rule of collected.rules) {
+    if (out.length >= 10) break;
+    const value = viewportOnlyFontSize(rule.declarations);
+    if (!value) continue;
+    const element = firstMatch(rule.selectorText, doc);
+    if (!element) continue;
+    out.push(
+      cssResult(
+        'css-font-size-viewport',
+        'serious',
+        '文字サイズが画面幅だけで決まり、拡大しても大きくなりません',
+        `「${rule.selectorText}」の文字サイズ（${value}）は画面やコンテナの幅だけで決まるため、ブラウザで拡大しても文字が200%まで大きくなりません。` +
+          `clamp(1rem, 2vw + 0.5rem, 3rem)のようにremを組み合わせてください。定義元: ${rule.source}`,
+        rule.cssText,
+        element,
+        ['1.4.4'],
+      ),
+    );
+  }
+  return out;
+}
+
 export function inspectStylesheets(doc: Document = document) {
   const collected = collectStylesheets(doc);
   return {
-    results: [...inspectFocusStyles(collected, doc), ...inspectReducedMotion(collected, doc)],
+    results: [
+      ...inspectFocusStyles(collected, doc),
+      ...inspectReducedMotion(collected, doc),
+      ...inspectFontSizes(collected, doc),
+    ],
     notices: collected.unreadable
       ? [
           `クロスオリジンのスタイルシート${collected.unreadable}件はブラウザの制限で読み取れないため、CSSルールの検査対象外です。`,

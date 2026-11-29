@@ -7,6 +7,7 @@ import { inspectForms } from './forms';
 import { inspectInteractive } from './interactive';
 import { inspectSections } from './sections';
 import { inspectStylesheets } from './stylesheets';
+import { inspectStructure } from './structure';
 export function runRules() {
   const headings = inspectHeadings();
   const landmarks = inspectLandmarks();
@@ -19,6 +20,7 @@ export function runRules() {
     ...inspectForms(),
     ...inspectInteractive(),
     ...inspectSections(),
+    ...inspectStructure(),
     ...stylesheets.results,
   ];
   const unique = [

@@ -181,3 +181,84 @@ export async function runTextSpacingTest(): Promise<ManualAutomationResult[]> {
     },
   ];
 }
+
+/** 内容が要素の枠からはみ出している要素（overflow: visibleで高さが固定されている場合など）。 */
+function overflowingElements(): Set<HTMLElement> {
+  return new Set(
+    Array.from(document.querySelectorAll<HTMLElement>('body *')).filter((element) => {
+      if (!element.textContent?.trim() || element.clientHeight === 0) return false;
+      const style = getComputedStyle(element);
+      return style.overflowY === 'visible' && element.scrollHeight > element.clientHeight + 1;
+    }),
+  );
+}
+
+const hasHorizontalScroll = () =>
+  document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+
+/**
+ * 1.4.4 テキストのサイズ変更: すべての要素の文字サイズを一時的に2倍にし、
+ * 新たに切れる・はみ出す要素を検出します。終了後は元のスタイルに戻します。
+ */
+export async function runTextResizeTest(scale = 2): Promise<ManualAutomationResult[]> {
+  const beforeClipped = clippedElements();
+  const beforeOverflow = overflowingElements();
+  const scrolledBefore = hasHorizontalScroll();
+  // 先にすべての文字サイズを読み取ってから書き換えます（親の変更が子の計算値に影響しないように）。
+  const targets = Array.from(document.querySelectorAll('body, body *'))
+    .filter((el): el is HTMLElement | SVGElement => 'style' in el)
+    .map((el) => ({
+      el,
+      size: parseFloat(getComputedStyle(el).fontSize) || 0,
+      value: el.style.getPropertyValue('font-size'),
+      priority: el.style.getPropertyPriority('font-size'),
+    }))
+    .filter(({ size }) => size > 0);
+  let clipped: HTMLElement[] = [];
+  let overflowing: HTMLElement[] = [];
+  let scrolled = false;
+  try {
+    for (const { el, size } of targets)
+      el.style.setProperty('font-size', `${size * scale}px`, 'important');
+    await nextFrame();
+    clipped = Array.from(clippedElements()).filter((element) => !beforeClipped.has(element));
+    overflowing = Array.from(overflowingElements()).filter(
+      (element) => !beforeOverflow.has(element) && !clipped.includes(element),
+    );
+    scrolled = !scrolledBefore && hasHorizontalScroll();
+  } finally {
+    for (const { el, value, priority } of targets) {
+      if (value) el.style.setProperty('font-size', value, priority);
+      else el.style.removeProperty('font-size');
+    }
+  }
+  const percent = `${Math.round(scale * 100)}%`;
+  const results: ManualAutomationResult[] = [
+    {
+      id: 'text-resize-clip',
+      title: `文字サイズ${percent}（切れ）`,
+      status: clipped.length ? 'review' : 'pass',
+      evidence: clipped.length
+        ? `文字を${percent}にすると、内容が切れて読めなくなる候補を${clipped.length}件検出しました（overflow: hiddenや省略記号）。`
+        : `文字を${percent}にしても、明らかに切れる要素は検出されませんでした。`,
+      selector: clipped[0] ? uniqueSelector(clipped[0]) : undefined,
+    },
+    {
+      id: 'text-resize-overflow',
+      title: `文字サイズ${percent}（はみ出し・重なり）`,
+      status: overflowing.length ? 'review' : 'pass',
+      evidence: overflowing.length
+        ? `文字を${percent}にすると、高さが固定された枠から文字がはみ出す候補を${overflowing.length}件検出しました。周りの内容と重なっていないか確認してください。`
+        : `文字を${percent}にしても、枠からはみ出す要素は検出されませんでした。`,
+      selector: overflowing[0] ? uniqueSelector(overflowing[0]) : undefined,
+    },
+  ];
+  if (scrolled)
+    results.push({
+      id: 'text-resize-scroll',
+      title: `文字サイズ${percent}（横スクロール）`,
+      status: 'info',
+      evidence: `文字を${percent}にすると、ページ全体に横スクロールが発生しました。読むために左右へのスクロールが必要になっていないか確認してください（1.4.10）。`,
+    });
+  return results;
+}

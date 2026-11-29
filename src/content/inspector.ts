@@ -14,6 +14,7 @@ import {
 } from './collectors';
 import {
   runManualAutomation,
+  runTextResizeTest,
   runTextSpacingTest,
   startFocusRecording,
   stopFocusRecording,
@@ -138,6 +139,11 @@ function listen() {
         return;
       case 'WAI_TEXT_SPACING':
         runTextSpacingTest()
+          .then((data) => sendResponse({ ok: true, data }))
+          .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
+        return true;
+      case 'WAI_TEXT_RESIZE':
+        runTextResizeTest()
           .then((data) => sendResponse({ ok: true, data }))
           .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
         return true;

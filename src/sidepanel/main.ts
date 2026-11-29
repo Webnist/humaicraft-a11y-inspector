@@ -610,7 +610,9 @@ function renderManualAutomation(results: ManualAutomationResult[]) {
     }),
   );
 }
-async function runManualAssistant(type: 'WAI_MANUAL_AUTO' | 'WAI_TEXT_SPACING') {
+async function runManualAssistant(
+  type: 'WAI_MANUAL_AUTO' | 'WAI_TEXT_SPACING' | 'WAI_TEXT_RESIZE',
+) {
   const response = (await sendToInspector(
     { type },
     'ページが更新されました。もう一度「ページを検査」を実行してください。',
@@ -825,6 +827,7 @@ $('validator-type-filter').addEventListener('change', renderValidator);
 $('validator-search').addEventListener('input', renderValidator);
 $('manual-auto').addEventListener('click', () => void runManualAssistant('WAI_MANUAL_AUTO'));
 $('text-spacing-test').addEventListener('click', () => void runManualAssistant('WAI_TEXT_SPACING'));
+$('text-resize-test').addEventListener('click', () => void runManualAssistant('WAI_TEXT_RESIZE'));
 $('focus-start').addEventListener('click', () => void startFocusAssistant());
 $('focus-stop').addEventListener('click', () => void stopFocusAssistant());
 $('json').addEventListener('click', () => {
