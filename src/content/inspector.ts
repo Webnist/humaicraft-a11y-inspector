@@ -7,11 +7,13 @@ import { axeRuleTitle } from './axe-labels';
 import {
   collectHeadings,
   collectImages,
+  collectErrorMessages,
   collectInlineStyles,
   collectLanguageBlocks,
   collectLinks,
   collectStylesheetLinks,
 } from './collectors';
+import { collectReadingOrder } from './reading';
 import {
   runManualAutomation,
   runTextResizeTest,
@@ -159,6 +161,12 @@ function listen() {
         return;
       case 'WAI_COLLECT_LANG':
         sendResponse({ ok: true, data: collectLanguageBlocks() });
+        return;
+      case 'WAI_COLLECT_READING':
+        sendResponse({ ok: true, data: collectReadingOrder() });
+        return;
+      case 'WAI_COLLECT_ERRORS':
+        sendResponse({ ok: true, data: collectErrorMessages() });
         return;
       case 'WAI_COLLECT_CSS':
         sendResponse({ ok: true, data: collectInlineStyles() });

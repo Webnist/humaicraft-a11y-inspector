@@ -12,7 +12,7 @@ export interface ClarityResponse {
   items: ClarityItem[];
 }
 
-const schema = (verdicts: string[]) => ({
+export const itemsSchema = (verdicts: string[]) => ({
   type: 'object',
   properties: {
     items: {
@@ -34,8 +34,8 @@ const schema = (verdicts: string[]) => ({
   additionalProperties: false,
 });
 
-export const LINK_SCHEMA = schema(['clear', 'unclear']);
-export const HEADING_SCHEMA = schema(['descriptive', 'vague']);
+export const LINK_SCHEMA = itemsSchema(['clear', 'unclear']);
+export const HEADING_SCHEMA = itemsSchema(['descriptive', 'vague']);
 
 export function linkPromptText(batch: LinkCandidate[]): string {
   return [
@@ -65,7 +65,7 @@ export function headingPromptText(batch: HeadingCandidate[]): string {
   ].join('\n');
 }
 
-const itemFor = (response: ClarityResponse, index: number) =>
+export const itemFor = (response: ClarityResponse, index: number) =>
   response.items?.find((item) => Number(item.index) === index + 1);
 
 export function linkResults(batch: LinkCandidate[], response: ClarityResponse): AuditResult[] {

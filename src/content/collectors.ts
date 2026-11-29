@@ -1,4 +1,5 @@
 import type {
+  ErrorMessageCandidate,
   HeadingCandidate,
   ImageCandidate,
   LanguageBlock,
@@ -198,4 +199,44 @@ export function collectInlineStyles(limit = 30): { label: string; text: string }
     .filter((text) => text.trim())
     .slice(0, limit)
     .map((text, index) => ({ label: `<style> ${index + 1}`, text }));
+}
+
+const ERROR_SELECTOR =
+  '[role="alert"],[aria-live="assertive"],[class*="error" i],[class*="invalid" i],[id*="error" i]';
+
+/**
+ * 表示中のエラーメッセージを集めます。
+ * aria-invalidな入力欄に関連付けられた説明と、エラーらしい名前・役割を持つ要素が対象です。
+ */
+export function collectErrorMessages(limit = 20): ErrorMessageCandidate[] {
+  const found = new Map<string, ErrorMessageCandidate>();
+  const add = (element: Element | null, field: string) => {
+    if (!element || isHiddenFromAT(element)) return;
+    const text = clip(element.textContent, 200);
+    if (!text || found.has(text)) return;
+    found.set(text, {
+      selector: uniqueSelector(element),
+      html: element.outerHTML.slice(0, 500),
+      text,
+      field,
+    });
+  };
+  document.querySelectorAll('[aria-invalid="true"]').forEach((control) => {
+    const field = accessibleName(control);
+    for (const attr of ['aria-errormessage', 'aria-describedby'])
+      control
+        .getAttribute(attr)
+        ?.split(/\s+/)
+        .forEach((id) => add(id ? document.getElementById(id) : null, field));
+  });
+  document.querySelectorAll(ERROR_SELECTOR).forEach((element) => {
+    // 入力欄そのものや、エラー表示を入れ子に含む大きな枠は除きます。
+    if (element.matches('input,select,textarea,form,body,html')) return;
+    if (element.querySelector(ERROR_SELECTOR)) return;
+    const control = element
+      .closest('label,div,li,p,fieldset')
+      ?.querySelector('input,select,textarea');
+    add(element, control ? accessibleName(control) : '');
+  });
+  return [...found.values()].slice(0, limit);
 }

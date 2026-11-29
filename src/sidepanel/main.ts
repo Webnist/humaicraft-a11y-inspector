@@ -15,6 +15,9 @@ import {
 import { auditToCsv, reportFileName, UTF8_BOM } from '../report/csv';
 import { download } from '../report/download';
 import { setupAiPanel } from './ai-panel';
+import { setupReadingPanel } from './reading-panel';
+import { setupManualAi } from './manual-ai';
+import { draftMemo, type ManualDraft } from '../ai/manual';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
   html: 'HTML',
@@ -153,6 +156,8 @@ async function runAudit() {
     page = response.data;
     validator = [];
     aiPanel.reset();
+    readingPanel.reset();
+    manualAi.reset();
     renderValidator();
     render();
     aiPanel.autoTranslate();
@@ -379,6 +384,7 @@ function renderReport() {
       ['W3Cエラー', validatorMessages.filter((message) => message.type === 'error').length],
       ['W3C警告', validatorMessages.filter((message) => message.type === 'warning').length],
       ['AI確認の指摘候補', aiPanel.results().length],
+      ['読み上げ確認の指摘候補', readingPanel.results().length],
     ].flatMap(([key, value]) => [text('dt', String(key)), text('dd', String(value))]),
   );
 }
@@ -718,6 +724,8 @@ function resetResults(message: string) {
   $('validator-filters').hidden = true;
   $('sanitize-preview').hidden = true;
   aiPanel.reset();
+  readingPanel.reset();
+  manualAi.reset();
   setStatus(message);
   if ($('manual').hidden === false) void renderManual();
 }
@@ -800,6 +808,40 @@ const aiPanel = setupAiPanel({
   englishTexts,
   autoTranslate: () => settings?.aiTranslate ?? false,
 });
+/** 手動確認の下書きをチェックリストへ反映します（「要確認」は判定を変えずメモだけ入れます）。 */
+function applyManualDraft(draft: ManualDraft) {
+  const fieldset = $('manual-list').children[manualItems.indexOf(draft.item)];
+  const select = fieldset?.querySelector('select');
+  const memo = fieldset?.querySelector('input');
+  if (!select || !memo) return false;
+  if (draft.status !== '要確認') select.value = draft.status;
+  memo.value = draftMemo(draft);
+  select.dispatchEvent(new Event('change'));
+  return true;
+}
+async function captureScreen() {
+  if (tabId === undefined) throw new Error('現在のタブを取得できません。');
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active) throw new Error('検査対象のタブを表示した状態で実行してください。');
+  return chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+}
+const missingPage = 'ページが更新されました。もう一度検査してください。';
+const readingPanel = setupReadingPanel({
+  send: (message) => sendToInspector(message, missingPage),
+  card,
+  showTarget,
+  onChange: () => renderReport(),
+});
+const manualAi = setupManualAi({
+  send: (message) => sendToInspector(message, missingPage),
+  captureScreen,
+  axeCount: (ruleId) =>
+    page?.results.filter(
+      (result) => result.category === 'accessibility' && result.ruleId === ruleId,
+    ).length ?? 0,
+  applyDraft: applyManualDraft,
+  showTarget,
+});
 setupTabs();
 watchTabs();
 void setupSettings();
@@ -834,7 +876,11 @@ $('json').addEventListener('click', () => {
   if (!page) return setStatus('先にページを検査してください。');
   download(
     reportFileName(page.url, page.checkedAt, 'json'),
-    JSON.stringify({ ...page, validator, ai: aiPanel.results() }, null, 2),
+    JSON.stringify(
+      { ...page, validator, ai: aiPanel.results(), reading: readingPanel.results() },
+      null,
+      2,
+    ),
     'application/json',
   );
 });
@@ -842,7 +888,7 @@ $('csv').addEventListener('click', () => {
   if (!page) return setStatus('先にページを検査してください。');
   download(
     reportFileName(page.url, page.checkedAt, 'csv'),
-    UTF8_BOM + auditToCsv(page, validator, aiPanel.results()),
+    UTF8_BOM + auditToCsv(page, validator, [...aiPanel.results(), ...readingPanel.results()]),
     'text/csv;charset=utf-8',
   );
 });

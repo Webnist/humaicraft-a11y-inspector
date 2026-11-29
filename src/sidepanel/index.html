@@ -55,6 +55,15 @@
           手動確認</button
         ><button
           role="tab"
+          id="tab-reading"
+          aria-selected="false"
+          aria-controls="reading"
+          tabindex="-1"
+          type="button"
+        >
+          読み上げ</button
+        ><button
+          role="tab"
           id="tab-ai"
           aria-selected="false"
           aria-controls="ai"
@@ -174,13 +183,42 @@
             <button id="text-resize-test" type="button">文字サイズ200%を検査</button>
             <button id="focus-start" type="button">フォーカス記録を開始</button>
             <button id="focus-stop" type="button" disabled>記録を終了して表示</button>
+            <button id="manual-ai" type="button">チェックリストを自動・AIで下書き</button>
+            <button id="manual-ai-cancel" type="button" hidden>中止</button>
           </div>
+          <p id="manual-ai-status" role="status" aria-live="polite"></p>
+          <div id="manual-ai-results"></div>
           <p id="manual-assistant-status" role="status" aria-live="polite"></p>
           <div id="manual-automation-results"></div>
         </section>
         <h3>チェックリスト</h3>
         <p>結果はページURL単位で保存されます。</p>
         <div id="manual-list"></div>
+      </section>
+      <section id="reading" role="tabpanel" aria-labelledby="tab-reading" tabindex="0" hidden>
+        <h2>読み上げ確認</h2>
+        <p>
+          スクリーンリーダーの読み上げを簡易的に再現し、ページの上から順に一覧にします。実際の読み上げソフト（NVDA・VoiceOver等）とは言い回しや区切り方が異なります。
+        </p>
+        <div class="actions">
+          <button id="reading-collect" type="button" class="primary">読み上げ内容を作成</button
+          ><button id="reading-play" type="button" disabled>再生</button
+          ><button id="reading-stop" type="button" disabled>停止</button
+          ><label
+            >速さ<select id="reading-rate">
+              <option value="1">標準</option>
+              <option value="1.5">1.5倍</option>
+              <option value="2">2倍</option>
+            </select></label
+          ><button id="reading-copy" type="button" disabled>テキストをコピー</button
+          ><button id="reading-ai" type="button" disabled hidden>Geminiで確認</button
+          ><button id="reading-cancel" type="button" hidden>中止</button>
+        </div>
+        <p id="reading-status" role="status" aria-live="polite"></p>
+        <div id="reading-results"></div>
+        <h3>読み上げ内容</h3>
+        <p>行を選ぶとページ上の対象を表示し、そこから再生します。</p>
+        <ol id="reading-list" class="reading-list"></ol>
       </section>
       <section id="ai" role="tabpanel" aria-labelledby="tab-ai" tabindex="0" hidden>
         <h2>AI確認（Gemini Nano）</h2>
