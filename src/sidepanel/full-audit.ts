@@ -28,6 +28,8 @@ export interface FullAuditDeps {
   readingPanel: { collectAndReview: (signal: AbortSignal) => Promise<void>; cancel: () => void };
   manualAi: { run: () => Promise<ManualDraft[]>; cancel: () => void };
   showTarget: (selector: string, title: string) => Promise<void>;
+  /** レポートが変わったとき（概要の表示更新用） */
+  onChange?: () => void;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -91,6 +93,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
   function render() {
     const container = $('ai-full-report');
     $('ai-full-download').toggleAttribute('disabled', !report || running);
+    deps.onChange?.();
     if (!report) return container.replaceChildren();
     const nodes: HTMLElement[] = [];
     if (report.overall) {

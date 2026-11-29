@@ -8,60 +8,44 @@
   <body>
     <header class="app-header">
       <h1>Humaicraft A11y Inspector</h1>
-      <p id="page-title">検査対象を取得中…</p>
-      <p class="url" id="page-url"></p>
+      <div class="target">
+        <p id="page-title" class="page-title">検査対象を取得中…</p>
+        <p class="url" id="page-url"></p>
+      </div>
       <div class="actions">
         <button id="audit" type="button" class="primary">ページを検査</button
         ><button id="clear" type="button">ハイライトを解除</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
     </header>
-    <nav class="tabs" aria-label="検査結果">
-      <div role="tablist" aria-label="検査結果">
+    <nav class="tabs" aria-label="画面の切り替え">
+      <div role="tablist" aria-label="画面">
         <button
           role="tab"
-          id="tab-accessibility"
+          id="tab-overview"
           aria-selected="true"
-          aria-controls="accessibility"
+          aria-controls="overview"
           type="button"
         >
-          アクセシビリティ</button
+          概要</button
         ><button
           role="tab"
-          id="tab-html"
+          id="tab-findings"
           aria-selected="false"
-          aria-controls="html"
+          aria-controls="findings"
           tabindex="-1"
           type="button"
         >
-          HTML・CSS検査</button
+          指摘<span class="count" id="count-findings"></span></button
         ><button
           role="tab"
-          id="tab-structure"
+          id="tab-checks"
           aria-selected="false"
-          aria-controls="structure"
+          aria-controls="checks"
           tabindex="-1"
           type="button"
         >
-          構造</button
-        ><button
-          role="tab"
-          id="tab-manual"
-          aria-selected="false"
-          aria-controls="manual"
-          tabindex="-1"
-          type="button"
-        >
-          手動確認</button
-        ><button
-          role="tab"
-          id="tab-reading"
-          aria-selected="false"
-          aria-controls="reading"
-          tabindex="-1"
-          type="button"
-        >
-          読み上げ</button
+          確認作業</button
         ><button
           role="tab"
           id="tab-ai"
@@ -70,16 +54,7 @@
           tabindex="-1"
           type="button"
         >
-          AI確認</button
-        ><button
-          role="tab"
-          id="tab-report"
-          aria-selected="false"
-          aria-controls="report"
-          tabindex="-1"
-          type="button"
-        >
-          レポート</button
+          AI</button
         ><button
           role="tab"
           id="tab-settings"
@@ -93,181 +68,309 @@
       </div>
     </nav>
     <main>
-      <section id="accessibility" role="tabpanel" aria-labelledby="tab-accessibility" tabindex="0">
-        <h2>アクセシビリティ</h2>
-        <div class="filters">
-          <label
-            >重大度<select id="severity">
-              <option value="">すべて</option>
-              <option value="critical">重大</option>
-              <option value="serious">深刻</option>
-              <option value="moderate">中程度</option>
-              <option value="minor">軽微</option>
-              <option value="review">要確認</option>
-              <option value="info">情報</option>
-            </select></label
-          ><label>検索<input id="search" type="search" /></label>
+      <section id="overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+        <div id="overview-empty" class="empty-state">
+          <h2>はじめに</h2>
+          <p>検査は次の順に進めるのがおすすめです。</p>
+          <ol class="steps">
+            <li>
+              <strong>ページを検査</strong>
+              <span>自動検査（axe-core＋独自ルール）で問題の候補を洗い出します。</span>
+            </li>
+            <li data-needs-ai>
+              <strong>AI総合検査</strong>
+              <span
+                >組み込みAI（Gemini
+                Nano）による確認を加え、WCAGの達成基準ごとに整理します。</span
+              >
+            </li>
+            <li>
+              <strong>確認作業</strong>
+              <span
+                >手動確認のチェックリストと読み上げ確認で、人が最終的に判断します。</span
+              >
+            </li>
+          </ol>
+          <p class="hint">自動検査とAIだけではWCAGへの準拠を保証できません。</p>
         </div>
-        <p id="summary"></p>
-        <div id="results"></div>
-      </section>
-      <section id="html" role="tabpanel" aria-labelledby="tab-html" tabindex="0" hidden>
-        <h2>HTML・CSS検査</h2>
-        <p>
-          HTMLは送信前にフォーム値やトークンを除去します。CSSは外部CSSとstyle要素の記述をそのまま送信します。
-        </p>
-        <div class="actions">
-          <button id="validate" type="button" class="primary">W3C HTML検査</button
-          ><button id="validate-css" type="button">W3C CSS検査</button>
-        </div>
-        <details id="sanitize-preview" hidden>
-          <summary>送信内容のプレビュー</summary>
-          <p id="sanitize-summary"></p>
-          <pre id="sanitize-html"></pre>
-        </details>
-        <div class="filters" id="validator-filters" hidden>
-          <label
-            >検査対象<select id="validator-target-filter">
-              <option value="">すべて</option>
-              <option value="dom">現在のDOM</option>
-              <option value="source">配信HTML</option>
-              <option value="css">CSS</option>
-            </select></label
-          ><label
-            >結果種別<select id="validator-type-filter">
-              <option value="">すべて</option>
-              <option value="error">エラー</option>
-              <option value="warning">警告</option>
-              <option value="info">情報</option>
-            </select></label
-          ><label>検索<input id="validator-search" type="search" /></label>
-        </div>
-        <p id="validator-summary" role="status"></p>
-        <div id="validator-results"></div>
-      </section>
-      <section id="structure" role="tabpanel" aria-labelledby="tab-structure" tabindex="0" hidden>
-        <h2>文書構造</h2>
-        <h3>見出し</h3>
-        <ol id="headings" class="structure-list"></ol>
-        <h3>ランドマーク</h3>
-        <ul id="landmarks" class="structure-list"></ul>
-        <h3>独自ルール</h3>
-        <div class="filters">
-          <label
-            >カテゴリ<select id="structure-category">
-              <option value="">すべて</option>
-            </select></label
-          ><label
-            >重大度<select id="structure-severity">
-              <option value="">すべて</option>
-              <option value="critical">重大</option>
-              <option value="serious">深刻</option>
-              <option value="moderate">中程度</option>
-              <option value="minor">軽微</option>
-              <option value="review">要確認</option>
-              <option value="info">情報</option>
-            </select></label
-          ><label>検索<input id="structure-search" type="search" /></label>
-        </div>
-        <p id="structure-summary"></p>
-        <div id="structure-results"></div>
-      </section>
-      <section id="manual" role="tabpanel" aria-labelledby="tab-manual" tabindex="0" hidden>
-        <h2>手動確認</h2>
-        <section aria-labelledby="manual-assistant-heading" class="manual-assistant">
-          <h3 id="manual-assistant-heading">確認アシスタント</h3>
-          <p>安全な範囲で候補を自動検出します。合格を保証するものではありません。</p>
+        <div id="overview-body" hidden>
+          <h2>検査結果の概要</h2>
+          <p id="overview-meta" class="hint"></p>
+          <ul id="overview-severity" class="tiles" aria-label="重大度別の指摘候補"></ul>
+          <h3>次にやること</h3>
+          <ul id="overview-next" class="next-steps"></ul>
+          <h3>検査ごとの状況</h3>
+          <dl id="overview-sources" class="stat-list"></dl>
+          <h3>レポート</h3>
           <div class="actions">
-            <button id="manual-auto" type="button">安全な自動確認を実行</button>
-            <button id="text-spacing-test" type="button">文字間隔変更を検査</button>
-            <button id="text-resize-test" type="button">文字サイズ200%を検査</button>
-            <button id="focus-start" type="button">フォーカス記録を開始</button>
-            <button id="focus-stop" type="button" disabled>記録を終了して表示</button>
-            <button id="manual-ai" type="button">チェックリストを自動・AIで下書き</button>
-            <button id="manual-ai-cancel" type="button" hidden>中止</button>
+            <button id="json" type="button">JSON出力</button
+            ><button id="csv" type="button">CSV出力</button>
           </div>
-          <p id="manual-ai-status" role="status" aria-live="polite"></p>
-          <div id="manual-ai-results"></div>
-          <p id="manual-assistant-status" role="status" aria-live="polite"></p>
-          <div id="manual-automation-results"></div>
-        </section>
-        <h3>チェックリスト</h3>
-        <p>結果はページURL単位で保存されます。</p>
-        <div id="manual-list"></div>
-      </section>
-      <section id="reading" role="tabpanel" aria-labelledby="tab-reading" tabindex="0" hidden>
-        <h2>読み上げ確認</h2>
-        <p>
-          スクリーンリーダーの読み上げを簡易的に再現し、ページの上から順に一覧にします。実際の読み上げソフト（NVDA・VoiceOver等）とは言い回しや区切り方が異なります。
-        </p>
-        <div class="actions">
-          <button id="reading-collect" type="button" class="primary">読み上げ内容を作成</button
-          ><button id="reading-play" type="button" disabled>再生</button
-          ><button id="reading-stop" type="button" disabled>停止</button
-          ><label
-            >速さ<select id="reading-rate">
-              <option value="1">標準</option>
-              <option value="1.5">1.5倍</option>
-              <option value="2">2倍</option>
-            </select></label
-          ><button id="reading-copy" type="button" disabled>テキストをコピー</button
-          ><button id="reading-ai" type="button" disabled hidden>Geminiで確認</button
-          ><button id="reading-cancel" type="button" hidden>中止</button>
+          <details class="report-details">
+            <summary>検査の詳細</summary>
+            <dl id="report-summary"></dl>
+          </details>
         </div>
-        <p id="reading-status" role="status" aria-live="polite"></p>
-        <div id="reading-results"></div>
-        <h3>読み上げ内容</h3>
-        <p>行を選ぶとページ上の対象を表示し、そこから再生します。</p>
-        <ol id="reading-list" class="reading-list"></ol>
       </section>
+
+      <section id="findings" role="tabpanel" aria-labelledby="tab-findings" tabindex="-1" hidden>
+        <div role="tablist" aria-label="指摘の種類" class="subtabs">
+          <button
+            role="tab"
+            id="tab-accessibility"
+            aria-selected="true"
+            aria-controls="accessibility"
+            type="button"
+          >
+            アクセシビリティ<span class="count" id="count-accessibility"></span></button
+          ><button
+            role="tab"
+            id="tab-structure"
+            aria-selected="false"
+            aria-controls="structure"
+            tabindex="-1"
+            type="button"
+          >
+            構造<span class="count" id="count-structure"></span></button
+          ><button
+            role="tab"
+            id="tab-html"
+            aria-selected="false"
+            aria-controls="html"
+            tabindex="-1"
+            type="button"
+          >
+            HTML・CSS<span class="count" id="count-html"></span>
+          </button>
+        </div>
+        <section
+          id="accessibility"
+          role="tabpanel"
+          aria-labelledby="tab-accessibility"
+          tabindex="0"
+        >
+          <h2>アクセシビリティ（axe-core）</h2>
+          <div class="filters">
+            <label
+              >重大度<select id="severity">
+                <option value="">すべて</option>
+                <option value="critical">重大</option>
+                <option value="serious">深刻</option>
+                <option value="moderate">中程度</option>
+                <option value="minor">軽微</option>
+                <option value="review">要確認</option>
+                <option value="info">情報</option>
+              </select></label
+            ><label>検索<input id="search" type="search" /></label>
+          </div>
+          <p id="summary" class="summary"></p>
+          <div id="results"></div>
+        </section>
+        <section id="structure" role="tabpanel" aria-labelledby="tab-structure" tabindex="0" hidden>
+          <h2>文書構造</h2>
+          <details class="block" open>
+            <summary>見出し</summary>
+            <ol id="headings" class="structure-list"></ol>
+          </details>
+          <details class="block">
+            <summary>ランドマーク</summary>
+            <ul id="landmarks" class="structure-list"></ul>
+          </details>
+          <h3>独自ルール</h3>
+          <div class="filters">
+            <label
+              >カテゴリ<select id="structure-category">
+                <option value="">すべて</option>
+              </select></label
+            ><label
+              >重大度<select id="structure-severity">
+                <option value="">すべて</option>
+                <option value="critical">重大</option>
+                <option value="serious">深刻</option>
+                <option value="moderate">中程度</option>
+                <option value="minor">軽微</option>
+                <option value="review">要確認</option>
+                <option value="info">情報</option>
+              </select></label
+            ><label>検索<input id="structure-search" type="search" /></label>
+          </div>
+          <p id="structure-summary" class="summary"></p>
+          <div id="structure-results"></div>
+        </section>
+        <section id="html" role="tabpanel" aria-labelledby="tab-html" tabindex="0" hidden>
+          <h2>HTML・CSS検査（W3C）</h2>
+          <p class="hint">
+            W3Cの検査サービスへ送信します。HTMLは送信前にフォーム値やトークンを除去します。CSSは外部CSSとstyle要素の記述をそのまま送信します。
+          </p>
+          <div class="actions">
+            <button id="validate" type="button" class="primary">W3C HTML検査</button
+            ><button id="validate-css" type="button">W3C CSS検査</button>
+          </div>
+          <details id="sanitize-preview" class="block" hidden>
+            <summary>送信内容のプレビュー</summary>
+            <p id="sanitize-summary"></p>
+            <pre id="sanitize-html"></pre>
+          </details>
+          <div class="filters" id="validator-filters" hidden>
+            <label
+              >検査対象<select id="validator-target-filter">
+                <option value="">すべて</option>
+                <option value="dom">現在のDOM</option>
+                <option value="source">配信HTML</option>
+                <option value="css">CSS</option>
+              </select></label
+            ><label
+              >結果種別<select id="validator-type-filter">
+                <option value="">すべて</option>
+                <option value="error">エラー</option>
+                <option value="warning">警告</option>
+                <option value="info">情報</option>
+              </select></label
+            ><label>検索<input id="validator-search" type="search" /></label>
+          </div>
+          <p id="validator-summary" class="summary" role="status"></p>
+          <div id="validator-results"></div>
+        </section>
+      </section>
+
+      <section id="checks" role="tabpanel" aria-labelledby="tab-checks" tabindex="-1" hidden>
+        <div role="tablist" aria-label="確認作業の種類" class="subtabs">
+          <button
+            role="tab"
+            id="tab-manual"
+            aria-selected="true"
+            aria-controls="manual"
+            type="button"
+          >
+            手動確認<span class="count" id="count-manual"></span></button
+          ><button
+            role="tab"
+            id="tab-reading"
+            aria-selected="false"
+            aria-controls="reading"
+            tabindex="-1"
+            type="button"
+          >
+            読み上げ
+          </button>
+        </div>
+        <section id="manual" role="tabpanel" aria-labelledby="tab-manual" tabindex="0">
+          <h2>手動確認</h2>
+          <section aria-labelledby="manual-assistant-heading" class="panel-block">
+            <h3 id="manual-assistant-heading">確認アシスタント</h3>
+            <p class="hint">安全な範囲で候補を自動検出します。合格を保証するものではありません。</p>
+            <div class="tool-group">
+              <h4>チェックリストの下書き</h4>
+              <p class="hint">
+                読み上げ順・リンク・エラーメッセージ・色の項目を自動とAIで判定し、下のチェックリストへ下書きします。
+              </p>
+              <div class="actions">
+                <button id="manual-ai" type="button" class="primary">下書きを作成</button
+                ><button id="manual-ai-cancel" type="button" hidden>中止</button>
+              </div>
+              <p id="manual-ai-status" role="status" aria-live="polite"></p>
+              <div id="manual-ai-results"></div>
+            </div>
+            <div class="tool-group">
+              <h4>表示を変えて確認</h4>
+              <p class="hint">ページの表示を一時的に変更して確認し、終わったら元に戻します。</p>
+              <div class="actions">
+                <button id="manual-auto" type="button">安全な自動確認</button
+                ><button id="text-spacing-test" type="button">文字間隔の変更</button
+                ><button id="text-resize-test" type="button">文字サイズ200%</button>
+              </div>
+            </div>
+            <div class="tool-group">
+              <h4>フォーカス記録</h4>
+              <p class="hint">
+                開始後に対象ページでTabキーを押して移動し、終了するとフォーカスの順序を一覧にします。
+              </p>
+              <div class="actions">
+                <button id="focus-start" type="button">記録を開始</button
+                ><button id="focus-stop" type="button" disabled>終了して表示</button>
+              </div>
+            </div>
+            <p id="manual-assistant-status" role="status" aria-live="polite"></p>
+            <div id="manual-automation-results"></div>
+          </section>
+          <h3>チェックリスト</h3>
+          <p class="hint">結果はページURL単位で保存されます。</p>
+          <p id="manual-progress" class="summary"></p>
+          <div id="manual-list"></div>
+        </section>
+        <section id="reading" role="tabpanel" aria-labelledby="tab-reading" tabindex="0" hidden>
+          <h2>読み上げ確認</h2>
+          <p class="hint">
+            スクリーンリーダーの読み上げを簡易的に再現し、ページの上から順に一覧にします。実際の読み上げソフト（NVDA・VoiceOver等）とは言い回しや区切り方が異なります。
+          </p>
+          <div class="actions">
+            <button id="reading-collect" type="button" class="primary">読み上げ内容を作成</button
+            ><button id="reading-ai" type="button" disabled hidden>Geminiで確認</button
+            ><button id="reading-cancel" type="button" hidden>中止</button>
+          </div>
+          <div class="actions player" role="group" aria-label="読み上げの再生">
+            <button id="reading-play" type="button" disabled>再生</button
+            ><button id="reading-stop" type="button" disabled>停止</button
+            ><label
+              >速さ<select id="reading-rate">
+                <option value="1">標準</option>
+                <option value="1.5">1.5倍</option>
+                <option value="2">2倍</option>
+              </select></label
+            ><button id="reading-copy" type="button" disabled>テキストをコピー</button>
+          </div>
+          <p id="reading-status" role="status" aria-live="polite"></p>
+          <div id="reading-results"></div>
+          <h3>読み上げ内容</h3>
+          <p class="hint">行を選ぶとページ上の対象を表示し、そこから再生します。</p>
+          <ol id="reading-list" class="reading-list"></ol>
+        </section>
+      </section>
+
       <section id="ai" role="tabpanel" aria-labelledby="tab-ai" tabindex="0" hidden>
         <h2>AI確認（Gemini Nano）</h2>
-        <p>
+        <p class="hint">
           Chromeに組み込まれたGemini Nanoを端末内で使います。ページの内容は外部へ送信しません。
           結果はAIによる推測です。最終的な判断は必ず人が行ってください。
         </p>
-        <details class="ai-availability">
-          <summary>利用状況</summary>
-          <dl id="ai-availability"></dl>
-        </details>
-        <section aria-labelledby="ai-full-heading" class="ai-full">
+        <section aria-labelledby="ai-full-heading" class="panel-block ai-full">
           <h3 id="ai-full-heading">AI総合検査</h3>
-          <p>
+          <p class="hint">
             自動検査・AI確認・読み上げ確認・手動確認の下書きを順に実行し、WCAG
             2.2（レベルA・AA）の達成基準ごとに判定候補と所見をまとめます。ページによっては数分かかります。
           </p>
           <div class="actions">
             <button id="ai-full" type="button" class="primary">AI総合検査を実行</button
             ><button id="ai-full-cancel" type="button" hidden>中止</button
-            ><button id="ai-full-download" type="button" disabled>レポートをMarkdownで保存</button>
+            ><button id="ai-full-download" type="button" disabled>Markdownで保存</button>
           </div>
           <p id="ai-full-status" role="status" aria-live="polite"></p>
           <div id="ai-full-report"></div>
         </section>
-        <h3>個別のAI確認</h3>
-        <div class="actions">
-          <button id="ai-alt" type="button">画像のaltを確認</button>
-          <button id="ai-text" type="button">リンク・見出しを確認</button>
-          <button id="ai-lang" type="button">言語指定を確認</button>
-          <button id="ai-translate" type="button">英語のメッセージを翻訳</button>
-          <button id="ai-cancel" type="button" hidden>中止</button>
-        </div>
+        <details class="block" id="ai-individual">
+          <summary>個別のAI確認</summary>
+          <div class="actions">
+            <button id="ai-alt" type="button">画像のalt</button
+            ><button id="ai-text" type="button">リンク・見出し</button
+            ><button id="ai-lang" type="button">言語指定</button
+            ><button id="ai-translate" type="button">英語のメッセージを翻訳</button
+            ><button id="ai-cancel" type="button" hidden>中止</button>
+          </div>
+        </details>
         <p id="ai-download-progress" role="status"></p>
         <p id="ai-status" role="status" aria-live="polite"></p>
-        <p id="ai-summary"></p>
+        <p id="ai-summary" class="summary"></p>
         <div id="ai-results"></div>
+        <details class="block ai-availability">
+          <summary>組み込みAIの利用状況</summary>
+          <dl id="ai-availability"></dl>
+        </details>
       </section>
-      <section id="report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden>
-        <h2>レポート</h2>
-        <dl id="report-summary"></dl>
-        <div class="actions">
-          <button id="json" type="button">JSON出力</button
-          ><button id="csv" type="button">CSV出力</button>
-        </div>
-      </section>
+
       <section id="settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
         <h2>設定</h2>
-        <form id="settings-form">
+        <form id="settings-form" class="panel-block">
+          <h3>W3C検査</h3>
           <label>Validatorエンドポイント<input id="endpoint" type="url" required /></label
           ><label
             >検査方式<select id="validator-mode">
@@ -275,24 +378,27 @@
               <option value="source">配信HTML</option>
               <option value="both">両方</option>
             </select></label
-          ><label><input id="confirm-send" type="checkbox" /> W3C送信前に確認する</label>
-          <label
-            ><input id="ai-translate-auto" type="checkbox" />
-            検査後に英語のメッセージを自動で日本語に翻訳する（Chrome組み込みAI）</label
-          >
+          ><label class="check"><input id="confirm-send" type="checkbox" /> W3C送信前に確認する</label>
           <fieldset>
             <legend>送信前に除去</legend>
             <div id="sanitize-options"></div>
           </fieldset>
-          <button type="submit" class="primary">設定を保存</button>
+          <h3>AI</h3>
+          <label class="check"
+            ><input id="ai-translate-auto" type="checkbox" />
+            検査後に英語のメッセージを自動で日本語に翻訳する（Chrome組み込みAI）</label
+          >
+          <div class="actions">
+            <button type="submit" class="primary">設定を保存</button>
+          </div>
         </form>
-        <section aria-labelledby="ignored-rules-heading">
+        <section aria-labelledby="ignored-rules-heading" class="panel-block">
           <h3 id="ignored-rules-heading">除外ルール</h3>
-          <p>
+          <p class="hint">
             除外したルールの指摘は、検査結果・AI確認・読み上げ確認・レポートに表示されません。各指摘の「このルールを除外」から追加できます。変更はすぐに保存されます。
           </p>
           <ul id="ignored-rules" class="ignored-rules"></ul>
-          <div class="actions">
+          <div class="actions inline-form">
             <label
               >ルールID<input
                 id="ignore-rule-input"

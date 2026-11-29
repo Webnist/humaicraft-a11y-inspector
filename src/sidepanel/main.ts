@@ -55,6 +55,8 @@ const requestedTargetTabId = Number(new URLSearchParams(location.search).get('ta
 const fixedTarget = Number.isInteger(requestedTargetTabId) && requestedTargetTabId > 0;
 let windowId: number | undefined;
 let focusRecording = false;
+/** 手動確認チェックリストで「未確認」以外にした項目数（現在のページ） */
+let manualDone = 0;
 const manualItems = [
   'Tabキーですべての操作要素へ移動できる',
   'フォーカス順が視覚順と一致している',
@@ -91,14 +93,19 @@ function setBusy(value: boolean) {
   document.body.setAttribute('aria-busy', String(value));
 }
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+function showPageInfo(tab: chrome.tabs.Tab) {
+  $('page-title').textContent = tab.title || '(タイトルなし)';
+  $('page-url').textContent = tab.url || '';
+  // URLは1行で省略表示するため、全体はtitleで確認できるようにします。
+  $('page-url').title = tab.url || '';
+}
 async function activeTab() {
   const tab = fixedTarget
     ? await chrome.tabs.get(requestedTargetTabId).catch(() => undefined)
     : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab) throw new Error('現在のタブを取得できません。');
   tabId = tab.id;
-  $('page-title').textContent = tab.title || '(タイトルなし)';
-  $('page-url').textContent = tab.url || '';
+  showPageInfo(tab);
   return tab;
 }
 async function send(message: object) {
@@ -175,6 +182,7 @@ async function runAudit() {
     fullAudit.reset(false);
     renderValidator();
     render();
+    void refreshManualProgress();
     aiPanel.autoTranslate();
     $('audit').textContent = '再検査';
     setStatus(
@@ -203,11 +211,8 @@ function card(result: AuditResult) {
   el.className = 'card';
   el.dataset.severity = result.severity;
   el.append(
-    text(
-      'span',
-      `[${SEVERITY_LABELS[result.severity]}] ${CATEGORY_LABELS[result.category]}`,
-      'badge',
-    ),
+    text('span', SEVERITY_LABELS[result.severity], 'badge'),
+    text('span', CATEGORY_LABELS[result.category], 'category'),
     text('h3', result.title),
     text('p', result.description),
   );
@@ -375,6 +380,9 @@ function render() {
   $('landmarks').replaceChildren(
     ...page.landmarks.map((l) => structureItem(`${l.role}: ${l.name || '(名前なし)'}`, l.selector)),
   );
+  $('count-accessibility').textContent = String(axe.length);
+  $('count-structure').textContent = String(custom.length);
+  $('count-findings').textContent = String(axe.length + custom.length);
   renderReport();
 }
 function renderValidator() {
@@ -398,6 +406,7 @@ function renderValidator() {
     ? `エラー ${errors}件 / 警告 ${warnings}件 / 情報 ${information}件（表示 ${visible.length}件）`
     : '';
   $('validator-filters').hidden = validator.length === 0;
+  $('count-html').textContent = validator.length ? String(errors) : '';
   $('validator-results').replaceChildren(
     ...visible.map(({ run, message }) => {
       const el = document.createElement('article');
@@ -420,7 +429,157 @@ function renderValidator() {
   if (page) renderReport();
 }
 
+const aiAvailable = () => !$('tab-ai').hidden;
+const readingCollected = () => $('reading-list').childElementCount > 0;
+/** 重大度で絞り込んで指摘タブを開きます。該当がaxe-coreになく独自ルールにだけあれば構造を開きます。 */
+function showFindings(severity: string) {
+  $<HTMLSelectElement>('severity').value = severity;
+  $<HTMLSelectElement>('structure-severity').value = severity;
+  render();
+  const results = visible(page?.results ?? []).filter(
+    (result) => !severity || result.severity === severity,
+  );
+  const axeHas = results.some((result) => result.category === 'accessibility');
+  openPanel(axeHas || !results.length ? 'accessibility' : 'structure');
+}
+function overviewTile(key: keyof typeof SEVERITY_LABELS, count: number) {
+  const li = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tile';
+  button.dataset.severity = key;
+  if (!count) button.dataset.zero = '';
+  // 読み上げでは「重大 3」の順になるよう、ラベルを先に置いてCSSで数字を上に表示します。
+  button.append(text('span', SEVERITY_LABELS[key]), text('strong', String(count)));
+  button.addEventListener('click', () => showFindings(key));
+  li.append(button);
+  return li;
+}
+interface NextStep {
+  message: string;
+  tone?: 'critical' | 'done';
+  label?: string;
+  action?: () => void;
+}
+function nextSteps(results: AuditResult[]): NextStep[] {
+  const steps: NextStep[] = [];
+  const severe = results.filter(
+    (result) => result.severity === 'critical' || result.severity === 'serious',
+  ).length;
+  if (severe)
+    steps.push({
+      message: `重大・深刻な指摘候補が${severe}件あります。優先して確認してください。`,
+      tone: 'critical',
+      label: '指摘を見る',
+      action: () => showFindings(''),
+    });
+  const report = fullAudit.report();
+  if (aiAvailable())
+    steps.push(
+      report
+        ? {
+            message: 'AI総合検査の結果が出ています。判定候補を人が確認してください。',
+            label: '結果を見る',
+            action: () => openPanel('ai'),
+          }
+        : {
+            message: 'AI総合検査で、WCAGの達成基準ごとに判定候補と所見を整理します。',
+            label: 'AI総合検査へ',
+            action: () => {
+              openPanel('ai');
+              $('ai-full').focus();
+            },
+          },
+    );
+  if (!validator.length)
+    steps.push({
+      message: 'W3C HTML・CSS検査で文法を確認します（W3Cへ送信します）。',
+      label: 'HTML・CSS検査へ',
+      action: () => openPanel('html'),
+    });
+  if (!readingCollected())
+    steps.push({
+      message: '読み上げ確認で、読み上げの順序と内容を確認します。',
+      label: '読み上げへ',
+      action: () => openPanel('reading'),
+    });
+  const remaining = manualItems.length - manualDone;
+  if (remaining)
+    steps.push({
+      message: `手動確認のチェックリストが残り${remaining}項目あります。`,
+      label: '手動確認へ',
+      action: () => openPanel('manual'),
+    });
+  if (!steps.length)
+    steps.push({
+      message: 'すべての確認が済みました。レポートを出力して記録してください。',
+      tone: 'done',
+    });
+  return steps;
+}
+function renderOverview() {
+  document
+    .querySelectorAll<HTMLElement>('[data-needs-ai]')
+    .forEach((el) => (el.hidden = !aiAvailable()));
+  $('overview-empty').hidden = !!page;
+  $('overview-body').hidden = !page;
+  if (!page) return;
+  const results = visible(page.results);
+  $('overview-meta').textContent =
+    `${new Date(page.checkedAt).toLocaleString()} に検査 / axe-core ${page.axeVersion}`;
+  $('overview-severity').replaceChildren(
+    ...(['critical', 'serious', 'moderate', 'minor', 'review'] as const).map((key) =>
+      overviewTile(key, results.filter((result) => result.severity === key).length),
+    ),
+  );
+  $('overview-next').replaceChildren(
+    ...nextSteps(results).map((step) => {
+      const li = document.createElement('li');
+      if (step.tone) li.dataset.tone = step.tone;
+      li.append(text('p', step.message));
+      if (step.label && step.action) {
+        const button = text('button', step.label);
+        button.type = 'button';
+        button.addEventListener('click', step.action);
+        li.append(button);
+      }
+      return li;
+    }),
+  );
+  const messages = validator.flatMap((run) => run.messages);
+  const report = fullAudit.report();
+  const failed =
+    report?.detected.filter((summary) => summary.verdict === '不適合の可能性').length ?? 0;
+  $('overview-sources').replaceChildren(
+    ...[
+      [
+        '自動検査（axe-core）',
+        `${results.filter((result) => result.category === 'accessibility').length}件（合格ルール ${page.passes}件）`,
+      ],
+      ['独自ルール', `${results.filter((result) => result.category !== 'accessibility').length}件`],
+      [
+        'W3C HTML・CSS',
+        validator.length
+          ? `エラー ${messages.filter((m) => m.type === 'error').length}件・警告 ${messages.filter((m) => m.type === 'warning').length}件`
+          : '未実行',
+      ],
+      ['AI確認', aiAvailable() ? `${visible(aiPanel.results()).length}件` : '利用できません'],
+      ['読み上げ確認', readingCollected() ? `${visible(readingPanel.results()).length}件` : '未実行'],
+      ['手動確認', `${manualDone}/${manualItems.length}項目 確認済み`],
+      [
+        'AI総合検査',
+        report
+          ? `不適合の可能性 ${failed}基準・要確認 ${report.detected.length - failed}基準`
+          : aiAvailable()
+            ? '未実行'
+            : '利用できません',
+      ],
+      ['除外ルール', `${settings?.ignoredRules.length ?? 0}件`],
+    ].flatMap(([key, value]) => [text('dt', key), text('dd', value)]),
+  );
+}
 function renderReport() {
+  renderOverview();
   if (!page) return;
   const counts = Object.keys(SEVERITY_LABELS).map(
     (key) =>
@@ -616,12 +775,29 @@ async function runCssValidator() {
     setBusy(false);
   }
 }
+type ManualState = Record<string, { status: string; memo: string }>;
+const manualKey = () => `manual:${page?.url || $('page-url').textContent}`;
+async function loadManualState(key: string) {
+  return ((await chrome.storage.local.get(key))[key] as ManualState | undefined) ?? {};
+}
+function setManualProgress(state: ManualState) {
+  const statuses = manualItems.map((_, index) => state[index]?.status ?? '未確認');
+  manualDone = statuses.filter((status) => status !== '未確認').length;
+  const failed = statuses.filter((status) => status === '不合格').length;
+  $('manual-progress').textContent =
+    `確認済み ${manualDone}/${manualItems.length}項目${failed ? `（不合格 ${failed}項目）` : ''}`;
+  $('count-manual').textContent = manualDone ? `${manualDone}/${manualItems.length}` : '';
+  renderOverview();
+}
+async function refreshManualProgress() {
+  setManualProgress(await loadManualState(manualKey()));
+}
 async function renderManual() {
-  const key = `manual:${page?.url || $('page-url').textContent}`;
-  const stored = (await chrome.storage.local.get(key))[key] as
-    Record<string, { status: string; memo: string }> | undefined;
+  const key = manualKey();
+  const stored = await loadManualState(key);
   // 全項目で同じオブジェクトを更新し、別項目の変更を上書きしないようにします。
-  const state: Record<string, { status: string; memo: string }> = { ...stored };
+  const state: ManualState = { ...stored };
+  setManualProgress(state);
   const nodes = manualItems.map((item, index) => {
     const wrap = document.createElement('fieldset');
     wrap.append(text('legend', item));
@@ -642,6 +818,7 @@ async function renderManual() {
       state[index] = { status: select.value, memo: memo.value };
       wrap.dataset.status = select.value;
       void chrome.storage.local.set({ [key]: state });
+      setManualProgress(state);
     };
     select.addEventListener('change', save);
     memo.addEventListener('change', save);
@@ -724,17 +901,39 @@ async function stopFocusAssistant() {
   $('manual-assistant-status').textContent =
     `${results.length}回のフォーカス移動を記録しました。順序とフォーカス表示を確認してください。`;
 }
+/** 同じタブリストに属するタブ（画面のタブと、指摘・確認作業内のサブタブを別々に扱います） */
+const siblingTabs = (button: HTMLButtonElement) =>
+  Array.from(
+    button.closest('[role="tablist"]')!.querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]'),
+  );
+/** 要素自身と祖先のどれも非表示でなければtrue。 */
+const isShown = (el: HTMLElement) => !el.closest('[hidden]');
 function selectTab(button: HTMLButtonElement, focus = false) {
-  document.querySelectorAll<HTMLButtonElement>('[role="tab"]').forEach((tab) => {
+  for (const tab of siblingTabs(button)) {
     const selected = tab === button;
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
-  });
-  document
-    .querySelectorAll<HTMLElement>('[role="tabpanel"]')
-    .forEach((panel) => (panel.hidden = panel.id !== button.getAttribute('aria-controls')));
+    $(tab.getAttribute('aria-controls')!).hidden = !selected;
+  }
   if (focus) button.focus();
-  if (button.getAttribute('aria-controls') === 'manual') void renderManual();
+  if (isShown($('manual'))) void renderManual();
+  if (isShown($('overview'))) renderOverview();
+}
+/** パネルを開きます。サブタブ内のパネルなら、親のタブも選びます。 */
+function openPanel(id: string) {
+  const chain: HTMLButtonElement[] = [];
+  for (
+    let panel: HTMLElement | null = $(id);
+    panel;
+    panel = panel.parentElement?.closest<HTMLElement>('[role="tabpanel"]') ?? null
+  ) {
+    const tab = document.querySelector<HTMLButtonElement>(
+      `[role="tab"][aria-controls="${panel.id}"]`,
+    );
+    if (tab) chain.unshift(tab);
+  }
+  chain.forEach((tab) => selectTab(tab));
+  window.scrollTo({ top: 0 });
 }
 function setupTabs() {
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -742,8 +941,8 @@ function setupTabs() {
     button.addEventListener('click', () => selectTab(button));
     // WAI-ARIA Authoring Practicesのタブパターン（自動アクティベーション）に合わせたキー操作
     button.addEventListener('keydown', (event) => {
-      // 非表示のタブ（組み込みAIのないブラウザの「AI確認」など）は移動対象から外します。
-      const visible = tabs.filter((tab) => !tab.hidden);
+      // 非表示のタブ（組み込みAIのないブラウザの「AI」など）は移動対象から外します。
+      const visible = siblingTabs(button).filter((tab) => !tab.hidden);
       const index = visible.indexOf(button);
       const next =
         event.key === 'ArrowRight'
@@ -776,7 +975,16 @@ function resetResults(message: string) {
     'report-summary',
   ])
     $(id).replaceChildren();
-  for (const id of ['summary', 'structure-summary', 'validator-summary', 'manual-assistant-status'])
+  for (const id of [
+    'summary',
+    'structure-summary',
+    'validator-summary',
+    'manual-assistant-status',
+    'count-findings',
+    'count-accessibility',
+    'count-structure',
+    'count-html',
+  ])
     $(id).textContent = '';
   $('validator-filters').hidden = true;
   $('sanitize-preview').hidden = true;
@@ -785,7 +993,8 @@ function resetResults(message: string) {
   manualAi.reset();
   fullAudit.reset(true);
   setStatus(message);
-  if ($('manual').hidden === false) void renderManual();
+  if (isShown($('manual'))) void renderManual();
+  else void refreshManualProgress();
 }
 function watchTabs() {
   // Side Panelでは表示中のタブが切り替わったら対象も切り替えます。
@@ -803,8 +1012,7 @@ function watchTabs() {
     if (change.status === 'loading' && page)
       resetResults('ページが再読み込みまたは移動されました。もう一度検査してください。');
     if (change.title || change.url) {
-      $('page-title').textContent = tab.title || '(タイトルなし)';
-      $('page-url').textContent = tab.url || '';
+      showPageInfo(tab);
     }
   });
 }
@@ -928,8 +1136,10 @@ const fullAudit = setupFullAudit({
   readingPanel,
   manualAi,
   showTarget,
+  onChange: renderOverview,
 });
 setupTabs();
+renderOverview();
 watchTabs();
 void setupSettings();
 void chrome.windows
