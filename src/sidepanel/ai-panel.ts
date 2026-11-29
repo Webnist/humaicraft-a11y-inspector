@@ -370,15 +370,23 @@ export function setupAiPanel(deps: AiPanelDeps) {
     /** 除外ルールの変更を表示に反映します。 */
     refresh: render,
     /** AI総合検査用: 利用できる確認（alt・リンク/見出し・言語）を順に実行します。 */
-    async runAll(signal: AbortSignal) {
+    async runAll(signal: AbortSignal, onStep?: (kind: CheckKind, usable: boolean) => void) {
       if (!availability) await refreshAvailability().catch(() => undefined);
       const usable = (feature: AIFeature) =>
         !!availability &&
         availability[feature] !== 'unavailable' &&
         availability[feature] !== 'unsupported';
-      if (!signal.aborted && usable('promptImage')) await checkAlt();
-      if (!signal.aborted && usable('prompt')) await checkText();
-      if (!signal.aborted && usable('detector')) await checkLanguage();
+      const checks: [CheckKind, AIFeature, () => Promise<void>][] = [
+        ['alt', 'promptImage', checkAlt],
+        ['text', 'prompt', checkText],
+        ['lang', 'detector', checkLanguage],
+      ];
+      for (const [kind, feature, check] of checks) {
+        if (signal.aborted) return;
+        // AI総合検査の段階表示用に、どの確認を始めるか（使えずに省くか）を知らせます。
+        onStep?.(kind, usable(feature));
+        if (usable(feature)) await check();
+      }
     },
     cancel: () => controller?.abort(),
     translated: (text: string | undefined) => (text ? translations.get(text.trim()) : undefined),

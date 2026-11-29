@@ -18,6 +18,11 @@
         ><button id="reset-results" type="button">結果をクリア</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
+      <div id="run-banner" class="run-banner" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="run-banner-text"></span>
+        <button id="run-banner-open" type="button" class="link-button">表示</button>
+      </div>
     </header>
     <nav class="tabs" aria-label="画面の切り替え">
       <div role="tablist" aria-label="画面">
@@ -425,7 +430,22 @@
             ><button id="ai-full-cancel" type="button" hidden>中止</button
             ><button id="ai-full-download" type="button" disabled>Markdownで保存</button>
           </div>
-          <p id="ai-full-status" role="status" aria-live="polite"></p>
+          <div id="ai-full-progress" class="run-progress" hidden>
+            <div class="run-progress-head">
+              <span class="spinner" aria-hidden="true"></span>
+              <span id="ai-full-elapsed" class="run-elapsed"></span>
+            </div>
+            <p id="ai-full-status" role="status" aria-live="polite"></p>
+            <progress
+              id="ai-full-bar"
+              max="100"
+              value="0"
+              aria-label="AI総合検査の進み具合"
+            ></progress>
+            <p id="ai-full-detail" class="run-detail"></p>
+            <ol id="ai-full-steps" class="run-steps"></ol>
+          </div>
+          <p id="ai-full-result" role="status" aria-live="polite"></p>
           <div id="ai-full-report"></div>
         </section>
         <details class="block" id="ai-individual">

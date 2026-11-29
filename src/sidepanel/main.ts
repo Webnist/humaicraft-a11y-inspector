@@ -115,11 +115,14 @@ function setBusy(value: boolean) {
   for (const id of ['audit', 'validate', 'validate-css', 'reset-results'])
     $(id).toggleAttribute('disabled', value);
   document.body.setAttribute('aria-busy', String(value));
-  if (!value && pendingSwitch) {
-    pendingSwitch = false;
-    // 検査の後処理（結果の表示・メッセージ）が終わってから切り替えます。
-    setTimeout(() => void switchToActiveTab(), 0);
-  }
+  if (!value) flushPendingSwitch();
+}
+/** 保留していたタブの切り替えを、検査とAI総合検査がどちらも終わっていれば行います。 */
+function flushPendingSwitch() {
+  if (!pendingSwitch || busy || fullAudit.isRunning()) return;
+  pendingSwitch = false;
+  // 検査の後処理（結果の表示・メッセージ）が終わってから切り替えます。
+  setTimeout(() => void switchToActiveTab(), 0);
 }
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function showPageInfo(tab: chrome.tabs.Tab) {
@@ -1233,9 +1236,13 @@ function watchTabs() {
   chrome.tabs.onActivated.addListener((info) => {
     if (fixedTarget || (windowId !== undefined && info.windowId !== windowId)) return;
     if (info.tabId === tabId) return;
-    if (busy) {
+    if (busy || fullAudit.isRunning()) {
       pendingSwitch = true;
-      setStatus('検査が終わったら、表示中のタブに切り替えます。');
+      setStatus(
+        fullAudit.isRunning()
+          ? 'AI総合検査は検査中のタブで続けています。終わったら、表示中のタブに切り替えます。'
+          : '検査が終わったら、表示中のタブに切り替えます。',
+      );
       return;
     }
     void switchToActiveTab();
@@ -1415,7 +1422,7 @@ function applyAiSettings() {
   // 組み込みAIの翻訳・言語判定だけでも使えるため、どちらかがあればAIタブを表示します。
   $('tab-ai').hidden = !(enabled || hasBuiltInAI());
   $('reading-ai').hidden = !enabled;
-  $('ai-full').toggleAttribute('disabled', !enabled);
+  $('ai-full').toggleAttribute('disabled', !enabled || fullAudit.isRunning());
   const label = PROVIDERS[config.provider].label;
   $('ai-heading').textContent = `AI確認（${config.provider === 'nano' ? 'Gemini Nano' : label}）`;
   $('ai-intro').textContent =
@@ -1542,6 +1549,7 @@ const fullAudit = setupFullAudit({
   manualAi,
   showTarget,
   onChange: renderOverview,
+  onFinish: flushPendingSwitch,
 });
 setupTabs();
 renderOverview();
@@ -1560,6 +1568,7 @@ $('clear').addEventListener('click', () => {
   );
 });
 $('reset-results').addEventListener('click', () => void clearResults());
+$('run-banner-open').addEventListener('click', () => openPanel('ai'));
 $('validate-translate').addEventListener('click', async () => {
   const button = $<HTMLButtonElement>('validate-translate');
   button.disabled = true;

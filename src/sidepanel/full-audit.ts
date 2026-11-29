@@ -14,7 +14,14 @@ import {
   type CriterionSummary,
   type OverallResponse,
 } from '../ai/report';
-import { aiLabel, getPromptSession, isAbort, promptJson, withAiConsent } from '../ai/runtime';
+import {
+  aiEnabled,
+  aiLabel,
+  getPromptSession,
+  isAbort,
+  promptJson,
+  withAiConsent,
+} from '../ai/runtime';
 import { reportFileName } from '../report/csv';
 import { download } from '../report/download';
 
@@ -25,7 +32,13 @@ export interface FullAuditDeps {
   /** 除外ルールを適用した、すべての指摘（自動検査・AI確認・読み上げ確認） */
   results: () => AuditResult[];
   notes: () => string[];
-  aiPanel: { runAll: (signal: AbortSignal) => Promise<void>; cancel: () => void };
+  aiPanel: {
+    runAll: (
+      signal: AbortSignal,
+      onStep?: (kind: 'alt' | 'text' | 'lang', usable: boolean) => void,
+    ) => Promise<void>;
+    cancel: () => void;
+  };
   readingPanel: { collectAndReview: (signal: AbortSignal) => Promise<void>; cancel: () => void };
   manualAi: { run: () => Promise<ManualDraft[]>; cancel: () => void };
   showTarget: (selector: string, title: string) => Promise<void>;
@@ -35,6 +48,8 @@ export interface FullAuditDeps {
     results: AuditResult[];
     note?: string;
   }>;
+  /** 実行が終わったとき（保留していたタブの切り替え用） */
+  onFinish?: () => void;
   /** レポートが変わったとき（概要の表示更新用） */
   onChange?: () => void;
 }
@@ -65,7 +80,128 @@ export function setupFullAudit(deps: FullAuditDeps) {
   let running = false;
   // タブを切り替えたときに、前のタブで中止した実行の表示が残らないようにするための番号です。
   let generation = 0;
+  /** 実行中の段階の説明（進み具合の表示の中） */
   const status = (message: string) => ($('ai-full-status').textContent = message);
+  /** 完了・中止・失敗の結果（進み具合の表示を閉じた後も残ります） */
+  const result = (message: string) => ($('ai-full-result').textContent = message);
+
+  // ---- 実行中の進み具合（段階・経過時間・各処理の詳細） ----
+  const STEPS = [
+    'ページの検査',
+    '画像のaltのAI確認',
+    'リンク・見出しのAI確認',
+    '言語指定の確認',
+    '読み上げ内容の作成とAI確認',
+    '手動確認の下書き',
+    '達成基準ごとのまとめ',
+    'AIによる所見の作成',
+  ];
+  /** AI確認パネルの各確認に対応する段階と、実行中の説明 */
+  const AI_CHECK_STEPS = {
+    alt: [1, '画像のaltをAIで確認しています…'],
+    text: [2, 'リンク・見出しをAIで確認しています…'],
+    lang: [3, '言語指定を確認しています…'],
+  } as const;
+  /** 使えないため省いた段階 */
+  const skipped = new Set<number>();
+  /** 各段階で詳細を表示する、ほかのパネルの状況表示 */
+  const DETAIL_SOURCES = [
+    'status',
+    'ai-status',
+    'ai-download-progress',
+    'reading-status',
+    'manual-ai-status',
+  ];
+  let step = -1;
+  let startedAt = 0;
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  let observer: MutationObserver | null = null;
+  const elapsedText = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    return seconds >= 60
+      ? `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, '0')}秒`
+      : `${seconds}秒`;
+  };
+  const detail = (message: string) => ($('ai-full-detail').textContent = message);
+
+  function renderSteps() {
+    $('ai-full-steps').replaceChildren(
+      ...STEPS.map((name, index) => {
+        const li = document.createElement('li');
+        const state = skipped.has(index)
+          ? 'skipped'
+          : index < step
+            ? 'done'
+            : index === step
+              ? 'current'
+              : 'pending';
+        li.dataset.state = state;
+        if (state === 'current') li.setAttribute('aria-current', 'step');
+        li.append(name);
+        const label = { done: '（完了）', current: '（実行中）', skipped: '（使えないため省略）' }[
+          state as 'done' | 'current' | 'skipped'
+        ];
+        if (label) li.append(text('span', label, 'state'));
+        return li;
+      }),
+    );
+  }
+  /** 進み具合のバー（段階ごとに等分し、所見の作成中は件数に応じて進めます） */
+  function setBar(fraction = 0) {
+    ($('ai-full-bar') as HTMLProgressElement).value = Math.round(
+      ((step + fraction) / STEPS.length) * 100,
+    );
+  }
+  /** ヘッダーの帯（AIタブ以外を表示中でも進み具合が分かるように） */
+  function updateBanner() {
+    $('run-banner-text').textContent =
+      `AI総合検査を実行中…${step >= 0 ? `（${step + 1}/${STEPS.length}）` : ''} 経過 ${elapsedText()}`;
+  }
+  function setStep(index: number, message: string) {
+    step = index;
+    updateBanner();
+    status(`${message}（${index + 1}/${STEPS.length}）`);
+    detail('');
+    setBar();
+    renderSteps();
+  }
+  function startProgress() {
+    startedAt = Date.now();
+    step = -1;
+    skipped.clear();
+    result('');
+    $('ai-full-progress').hidden = false;
+    $('ai-full-elapsed').textContent = '経過 0秒';
+    ticker = setInterval(() => {
+      $('ai-full-elapsed').textContent = `経過 ${elapsedText()}`;
+      updateBanner();
+    }, 1000);
+    $('run-banner').hidden = false;
+    updateBanner();
+    // 各段階の細かな進み具合はほかのパネルに表示されるため、その内容をここにも映します。
+    observer = new MutationObserver((records) => {
+      const changed = records
+        .map((record) =>
+          record.target instanceof Element ? record.target : record.target.parentElement,
+        )
+        .find((el) => el && DETAIL_SOURCES.includes(el.id) && el.textContent?.trim());
+      if (changed) detail(changed.textContent!.trim());
+    });
+    for (const id of DETAIL_SOURCES) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el, { childList: true, characterData: true, subtree: true });
+    }
+  }
+  function stopProgress(message: string) {
+    clearInterval(ticker);
+    observer?.disconnect();
+    observer = null;
+    const elapsed = startedAt ? `（所要時間 ${elapsedText()}）` : '';
+    $('ai-full-progress').hidden = true;
+    $('run-banner').hidden = true;
+    step = -1;
+    result(message ? `${message}${elapsed}` : '');
+  }
 
   function criterionCard(summary: CriterionSummary, showTarget: FullAuditDeps['showTarget']) {
     const article = document.createElement('article');
@@ -171,7 +307,8 @@ export function setupFullAudit(deps: FullAuditDeps) {
 
   function setRunning(value: boolean) {
     running = value;
-    $('ai-full').toggleAttribute('disabled', value);
+    // 実行中と、AIを使えない設定のときは押せないようにします。
+    $('ai-full').toggleAttribute('disabled', value || !aiEnabled());
     $('ai-full-cancel').hidden = !value;
     render();
   }
@@ -180,7 +317,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
     let session: Awaited<ReturnType<typeof getPromptSession>>;
     try {
       session = await getPromptSession('text', (ratio) =>
-        status(
+        detail(
           ratio >= 1
             ? 'モデルを準備しています…'
             : `モデルをダウンロード中… ${Math.round(ratio * 100)}%`,
@@ -195,7 +332,8 @@ export function setupFullAudit(deps: FullAuditDeps) {
       notes.push(`AIの所見は優先度の高い${targets.length}基準だけに作成しました。`);
     for (const [index, summary] of targets.entries()) {
       signal.throwIfAborted();
-      status(`達成基準ごとの所見をAIで作成中… ${index + 1}/${targets.length}`);
+      detail(`達成基準ごとの所見を作成中… ${index + 1}/${targets.length}`);
+      setBar(index / (targets.length + 1));
       try {
         const response = await promptJson<CriterionResponse>(
           session,
@@ -220,23 +358,30 @@ export function setupFullAudit(deps: FullAuditDeps) {
     const { signal } = controller;
     report = null;
     setRunning(true);
+    startProgress();
     try {
-      status('ページを検査しています…（1/5）');
+      setStep(0, 'ページを検査しています…');
       if (!(await deps.ensureAudit())) {
-        status('ページを検査できなかったため中止しました。上部のメッセージを確認してください。');
+        stopProgress(
+          'ページを検査できなかったため中止しました。上部のメッセージを確認してください。',
+        );
         return;
       }
       const page = deps.page()!;
-      status('画像・リンク・見出し・言語をAIで確認しています…（2/5）');
-      await deps.aiPanel.runAll(signal);
+      setStep(1, AI_CHECK_STEPS.alt[1]);
+      await deps.aiPanel.runAll(signal, (kind, usable) => {
+        const [index, message] = AI_CHECK_STEPS[kind];
+        if (!usable) skipped.add(index);
+        setStep(index, message);
+      });
       signal.throwIfAborted();
-      status('読み上げ内容を作成し、AIで確認しています…（3/5）');
+      setStep(4, '読み上げ内容を作成し、AIで確認しています…');
       await deps.readingPanel.collectAndReview(signal);
       signal.throwIfAborted();
-      status('手動確認の下書きを作っています…（4/5）');
+      setStep(5, '手動確認の下書きを作っています…');
       const drafts = await deps.manualAi.run();
       signal.throwIfAborted();
-      status('達成基準ごとにまとめています…（5/5）');
+      setStep(6, '達成基準ごとにまとめています…');
       const lighthouse = await deps.lighthouse();
       signal.throwIfAborted();
       const { detected, undetected } = summarizeByCriterion(
@@ -257,9 +402,14 @@ export function setupFullAudit(deps: FullAuditDeps) {
         lighthouse: lighthouse.overview,
       };
       render();
+      setStep(7, 'AIで所見を作成しています…');
       const session = await writeInsights(detected, signal, notes);
       if (session && detected.length) {
-        status('全体の所見をAIでまとめています…');
+        detail('全体の所見をまとめています…');
+        setBar(
+          detected.slice(0, MAX_AI_CRITERIA).length /
+            (detected.slice(0, MAX_AI_CRITERIA).length + 1),
+        );
         try {
           report.overall = await promptJson<OverallResponse>(
             session,
@@ -276,14 +426,17 @@ export function setupFullAudit(deps: FullAuditDeps) {
         }
       }
       const failed = detected.filter((summary) => summary.verdict === '不適合の可能性').length;
-      status(
+      stopProgress(
         `AI総合検査が完了しました。不適合の可能性 ${failed}基準、要確認 ${detected.length - failed}基準です。判定は推測のため、内容を確認してください。`,
       );
     } catch (error) {
       if (current === generation)
-        status(isAbort(error) ? '中止しました。' : `AI総合検査に失敗しました: ${errorText(error)}`);
+        stopProgress(
+          isAbort(error) ? '中止しました。' : `AI総合検査に失敗しました: ${errorText(error)}`,
+        );
     } finally {
       setRunning(false);
+      deps.onFinish?.();
     }
   }
 
@@ -295,9 +448,10 @@ export function setupFullAudit(deps: FullAuditDeps) {
   }
 
   $('ai-full').addEventListener('click', () => {
+    if (running) return;
     // クラウドのAIでは、開始時に1回だけ送信を確認し、各段階では確認しません。
     withAiConsent(run).catch((error: unknown) =>
-      status(isAbort(error) ? '中止しました。' : errorText(error)),
+      result(isAbort(error) ? '中止しました。' : errorText(error)),
     );
   });
   $('ai-full-cancel').addEventListener('click', cancel);
@@ -312,6 +466,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
 
   return {
     report: () => report,
+    isRunning: () => running,
     /** ページの移動・再検査時に結果を消します。実行中は、abortがtrueのときだけ中止します。 */
     reset(abort: boolean) {
       if (running && !abort) return;
@@ -319,11 +474,12 @@ export function setupFullAudit(deps: FullAuditDeps) {
       generation += 1;
       report = null;
       render();
-      status('');
+      // 中止した実行の後始末（経過時間の更新を止め、進み具合の表示を閉じる）
+      stopProgress('');
     },
     /** タブ切り替え用: 現在のレポートを保存します（実行中なら中止して途中までを保存します）。 */
     snapshot(): FullAuditSnapshot {
-      return { report, status: running ? '' : ($('ai-full-status').textContent ?? '') };
+      return { report, status: running ? '' : ($('ai-full-result').textContent ?? '') };
     },
     /** タブ切り替え用: 保存したレポートを表示します（未保存ならリセットします）。 */
     restore(snapshot?: FullAuditSnapshot) {
@@ -331,7 +487,8 @@ export function setupFullAudit(deps: FullAuditDeps) {
       generation += 1;
       report = snapshot?.report ?? null;
       render();
-      status(snapshot?.status ?? '');
+      stopProgress('');
+      result(snapshot?.status ?? '');
     },
   };
 }

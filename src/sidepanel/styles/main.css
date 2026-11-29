@@ -966,3 +966,128 @@ dialog h2 {
 .metrics dd {
   font-weight: 700;
 }
+
+/* 実行中の進み具合（AI総合検査） */
+.run-progress {
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  margin-top: 10px;
+  padding: 10px 12px;
+}
+.run-progress-head {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+.run-progress #ai-full-status {
+  font-weight: 700;
+  margin: 6px 0;
+}
+.run-elapsed {
+  color: var(--text-muted);
+  font-size: 0.8571rem;
+  font-variant-numeric: tabular-nums;
+}
+.spinner {
+  animation: spin 0.9s linear infinite;
+  border: 3px solid var(--border);
+  border-radius: 999px;
+  border-top-color: var(--accent);
+  display: inline-block;
+  height: 18px;
+  width: 18px;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 回転の代わりに、ゆっくり明滅させて動作中であることを示します。 */
+  .spinner {
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+#ai-full-bar {
+  accent-color: var(--accent);
+  height: 10px;
+  width: 100%;
+}
+.run-detail {
+  color: var(--text-muted);
+  font-size: 0.8571rem;
+  margin: 4px 0;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+}
+.run-steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.run-steps li {
+  align-items: baseline;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 0.9286rem;
+  gap: 6px;
+  padding: 2px 0;
+}
+.run-steps li::before {
+  content: '○';
+  flex: none;
+  width: 1.2em;
+}
+.run-steps li[data-state='done'] {
+  color: var(--text);
+}
+.run-steps li[data-state='done']::before {
+  color: var(--success);
+  content: '✓';
+}
+.run-steps li[data-state='current'] {
+  color: var(--text);
+  font-weight: 700;
+}
+.run-steps li[data-state='current']::before {
+  color: var(--accent);
+  content: '●';
+}
+.run-steps li[data-state='skipped']::before {
+  content: '–';
+}
+.run-steps .state {
+  font-size: 0.7857rem;
+  font-weight: 400;
+}
+#ai-full-result:empty {
+  display: none;
+}
+
+/* ヘッダーの実行中の帯 */
+.run-banner {
+  align-items: center;
+  background: var(--accent-soft);
+  border-radius: 6px;
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 5px 8px;
+}
+.run-banner[hidden] {
+  display: none;
+}
+.run-banner .spinner {
+  height: 14px;
+  width: 14px;
+}
+#run-banner-text {
+  flex: 1;
+  font-size: 0.8571rem;
+  font-variant-numeric: tabular-nums;
+}
