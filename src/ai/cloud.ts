@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import {
   GEMINI_ENDPOINT,
   geminiBody,
@@ -55,7 +55,9 @@ async function askClaude(
   schema: object,
   signal?: AbortSignal,
 ): Promise<string> {
-  const client = new Anthropic({ apiKey: config.apiKey, dangerouslyAllowBrowser: true });
+  // SDKは大きいため、Claudeを使うときだけ読み込みます（サイドパネルの初期表示を軽くするため）。
+  const { default: AnthropicClient } = await import('@anthropic-ai/sdk');
+  const client = new AnthropicClient({ apiKey: config.apiKey, dangerouslyAllowBrowser: true });
   const content: Anthropic.ContentBlockParam[] = [
     ...parts.images.map((image): Anthropic.ImageBlockParam => ({
       type: 'image',
@@ -88,13 +90,13 @@ async function askClaude(
       );
     return claudeText(await client.messages.create(params, { signal }));
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError)
+    if (error instanceof AnthropicClient.AuthenticationError)
       throw new Error('Claudeの認証に失敗しました。設定のAPIキーを確認してください。');
-    if (error instanceof Anthropic.RateLimitError)
+    if (error instanceof AnthropicClient.RateLimitError)
       throw new Error('Claudeの利用上限に達しました。時間をおいて再実行してください。');
-    if (error instanceof Anthropic.APIUserAbortError)
+    if (error instanceof AnthropicClient.APIUserAbortError)
       throw new DOMException('中止しました。', 'AbortError');
-    if (error instanceof Anthropic.APIError)
+    if (error instanceof AnthropicClient.APIError)
       throw new Error(`Claudeでエラーが発生しました: ${error.message}`);
     throw error;
   }
