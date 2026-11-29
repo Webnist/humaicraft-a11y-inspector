@@ -9,6 +9,9 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: mode === 'arc' ? 'dist-arc' : 'dist',
     emptyOutDir: true,
+    // inspector.jsはexecuteScriptで1ファイルとして注入するため、axe-core（約550kB）を分割できません。
+    // 現在は約640kBです。想定外に大きくなったときは警告が出るよう、余裕を持たせた上限にします。
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       input: {
         panel: resolve(root, 'src/sidepanel/index.html'),
