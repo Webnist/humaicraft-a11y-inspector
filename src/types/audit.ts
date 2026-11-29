@@ -11,7 +11,8 @@ export type AuditCategory =
   | 'css'
   | 'ai'
   | 'performance'
-  | 'manual';
+  | 'manual'
+  | 'lighthouse';
 export interface AuditResult {
   id: string;
   ruleId: string;

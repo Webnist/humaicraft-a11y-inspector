@@ -15,6 +15,7 @@ Chromeで現在表示しているページのアクセシビリティ自動検�
 - 検査結果はタブごとに保持（複数のページを検査して行き来でき、タブを戻すとそのタブの結果を表示。サイドパネルを閉じる・タブを閉じる・そのタブが再読み込みや移動をすると破棄。切り替え時に実行中のAI確認は中止）
 - W3C Nu HTML Checkerへのサニタイズ済みDOM送信と日本語補足
 - W3C CSS Validation Service（Jigsaw）による外部CSS・style要素の検証（日本語の指摘、該当行の抜粋）
+- Lighthouse（「指摘」→「Lighthouse」）: 公開ページはPageSpeed Insights APIで検査、ローカル環境やログインが必要なページはDevTools・CLIのLighthouseのJSONを読み込み。4カテゴリのスコア、パフォーマンスの指標、改善が必要な項目（対象要素の表示つき）を表示し、axe-coreと重複するアクセシビリティの指摘は省略
 - 現在DOM／配信HTMLの個別検査、送信プレビュー、対象・種別・テキスト絞り込み
 - URL別の手動チェックリスト、設定保存、JSON/CSV出力（CSVはExcel向けBOM付きで、W3C結果も含む）
 - 手動確認アシスタント（メディア、動き、ダイアログ、ドラッグ、横スクロール、文字間隔、文字サイズ200%、フォーカス記録）
@@ -66,6 +67,12 @@ pnpm build:arc
 
 `arc://extensions`の「パッケージ化されていない拡張機能を読み込む」で`dist-arc`を選択します。対象ページで拡張機能アイコンを押し、「検査画面を開く」を選択してください。Chrome版の`dist`をArcへ読み込むと正しく動作しません。
 
+## Lighthouse
+
+- **PageSpeed Insights**: 表示中のページのURLをGoogleのPageSpeed Insights APIへ送り、Googleのサーバーで実行したLighthouseの結果（日本語）を表示します。端末（モバイル・デスクトップ）を選べます。初回はChromeの確認画面で`https://www.googleapis.com/*`へのアクセスを許可します。送信するのはURLだけですが、W3C検査と同じく「W3C送信前に確認する」の設定で送信前に確認します。localhost・プライベートIP・`.local`・`.test`などのページは対象外です。APIキーは任意で、設定タブで指定できます（この端末のブラウザ内にだけ保存）。
+- **JSONの読み込み**: DevToolsのLighthouseで「Save as JSON」したファイルや、CLI（`npx lighthouse <URL> --output=json`）の出力をドロップまたは選択して読み込みます。ユーザーフローの結果は最後のステップを使います。
+- 改善が必要な項目は、スコアが0.9未満の監査です（指標・手動確認・対象外の監査を除く）。スコア0.5未満を「深刻」、それ以外を「中程度」として表示します。結果はタブごとに保持し、JSON・CSVの出力に含めます（AI総合検査には含めません）。
+
 ## AI確認（Chrome組み込みAI）
 
 Chromeに組み込まれたGemini Nanoを端末内で使うため、ページの内容は外部へ送信しません。利用にはChrome 138以降と、Googleが定めるハードウェア要件（空きディスク容量など）が必要で、初回はモデルのダウンロードが発生します。Arcなど組み込みAIのないブラウザでは「AI」タブは表示されません。
@@ -91,11 +98,11 @@ Chromeに組み込まれたGemini Nanoを端末内で使うため、ページの
 
 ## テスト
 
-`pnpm test`で主要ルール、アクセシブルネーム算出、axe-coreとの重複除外、CSSルール、構造（1.3.1）と文字サイズ（1.4.4）の検査、読み上げ文の生成・読み上げ順の食い違い検出・手動確認の下書き・達成基準ごとの集計とレポート、AI確認のプロンプト生成・応答の変換・言語判定・翻訳キャッシュ（AI本体はモック）、セレクター、サニタイズ、HTML・CSS Validator応答の正規化、除外ルール、指摘のグループ化、CSV・ファイル名を検証します。`pnpm test:e2e`は通常ページとしてのUI試験を追加するための設定です。
+`pnpm test`で主要ルール、アクセシブルネーム算出、axe-coreとの重複除外、CSSルール、構造（1.3.1）と文字サイズ（1.4.4）の検査、読み上げ文の生成・読み上げ順の食い違い検出・手動確認の下書き・達成基準ごとの集計とレポート、AI確認のプロンプト生成・応答の変換・言語判定・翻訳キャッシュ（AI本体はモック）、セレクター、サニタイズ、HTML・CSS Validator応答の正規化、除外ルール、指摘のグループ化、Lighthouse・PageSpeed Insightsの結果の変換、CSV・ファイル名を検証します。`pnpm test:e2e`は通常ページとしてのUI試験を追加するための設定です。
 
 ## 権限
 
-`tabs`はSide Panelから現在タブのURLとタイトルを取得するため、`scripting`は選択中ページの検査、`sidePanel`はUI、`storage`は設定と手動結果の保存、`activeTab`は「色の使用」の下書きでの画面キャプチャに使います。常時のhost permissionは`https://validator.w3.org/*`と`https://jigsaw.w3.org/*`（CSS検査）だけです。検査時にはChromeの確認画面を通じ、対象オリジンだけの任意アクセス権限を要求します。`chrome://`、Chrome Web Store、DevTools、PDFなどの制限ページは検査できません。
+`tabs`はSide Panelから現在タブのURLとタイトルを取得するため、`scripting`は選択中ページの検査、`sidePanel`はUI、`storage`は設定と手動結果の保存、`activeTab`は「色の使用」の下書きでの画面キャプチャに使います。常時のhost permissionは`https://validator.w3.org/*`と`https://jigsaw.w3.org/*`（CSS検査）だけです。PageSpeed Insightsを使うときだけ`https://www.googleapis.com/*`を任意権限として要求します。検査時にはChromeの確認画面を通じ、対象オリジンだけの任意アクセス権限を要求します。`chrome://`、Chrome Web Store、DevTools、PDFなどの制限ページは検査できません。
 
 ## W3Cへ送信されるデータ
 

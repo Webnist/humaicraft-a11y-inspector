@@ -29,6 +29,7 @@ const HEADER = [
 const SOURCE_LABELS: Partial<Record<AuditResult['category'], string>> = {
   accessibility: 'axe-core',
   ai: 'Gemini Nano（AI推測）',
+  lighthouse: 'Lighthouse',
 };
 
 export function auditToCsv(

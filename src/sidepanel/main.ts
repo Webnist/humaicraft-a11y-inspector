@@ -29,6 +29,7 @@ import { groupMessages, groupResults, type ResultGroup } from '../report/group';
 import { setupReadingPanel, type ReadingSnapshot } from './reading-panel';
 import { setupManualAi, type ManualAiSnapshot } from './manual-ai';
 import { setupFullAudit, type FullAuditSnapshot } from './full-audit';
+import { setupLighthousePanel, type LighthouseSnapshot } from './lighthouse-panel';
 import { draftMemo, type ManualDraft } from '../ai/manual';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
@@ -43,6 +44,7 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   ai: 'AI確認',
   performance: 'パフォーマンス',
   manual: '手動確認',
+  lighthouse: 'Lighthouse',
 };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 /** 除外ルールに該当する指摘を取り除きます。 */
@@ -197,6 +199,8 @@ async function runAudit() {
     fullAudit.reset(false);
     renderValidator();
     render();
+    // 自動検査と重複するLighthouseの指摘を省くため、表示し直します。
+    lighthousePanel.refresh();
     void refreshManualProgress();
     aiPanel.autoTranslate();
     $('audit').textContent = '再検査';
@@ -228,7 +232,12 @@ function descriptionNodes(result: AuditResult) {
   return nodes;
 }
 function copyButton(result: AuditResult) {
-  const kind = result.category === 'css' ? 'CSS' : 'HTML';
+  const kind =
+    result.category === 'css'
+      ? 'CSS'
+      : result.category === 'lighthouse' && !result.selector
+        ? 'URL'
+        : 'HTML';
   const copy = text('button', `${kind}をコピー`);
   copy.type = 'button';
   copy.addEventListener('click', () => {
@@ -289,7 +298,10 @@ function resultGroupView(group: ResultGroup): GroupView {
       if (shared && first.fixExample)
         nodes.push(text('p', `改善案: ${first.fixExample}`, 'fix-example'));
       if (first.documentationUrl) {
-        const link = text('a', '解説（英語・Deque University）');
+        const link = text(
+          'a',
+          first.category === 'lighthouse' ? '解説（Lighthouse）' : '解説（英語・Deque University）',
+        );
         link.href = first.documentationUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
@@ -330,6 +342,7 @@ async function updateIgnoredRules(next: Settings) {
   render();
   aiPanel.refresh();
   readingPanel.refresh();
+  lighthousePanel.refresh();
   renderIgnoredRules();
 }
 async function ignoreRule(ruleId: string, title: string) {
@@ -641,6 +654,15 @@ function renderOverview() {
       ],
       ['手動確認', `${manualDone}/${manualItems.length}項目 確認済み`],
       [
+        'Lighthouse',
+        lighthousePanel.summary()
+          ? lighthousePanel
+              .summary()!
+              .categories.map((category) => `${category.title} ${category.score ?? '–'}`)
+              .join('・')
+          : '未実行',
+      ],
+      [
         'AI総合検査',
         report
           ? `不適合の可能性 ${failed}基準・要確認 ${report.detected.length - failed}基準`
@@ -679,7 +701,8 @@ function renderReport() {
   );
 }
 
-function confirmDialog(message: string): Promise<boolean> {
+function confirmDialog(message: string, title = 'W3C Validatorへ送信しますか？'): Promise<boolean> {
+  $('confirm-title').textContent = title;
   // Side Panelではwindow.confirm()が使えない場合があるため、dialog要素で確認します。
   const dialog = $<HTMLDialogElement>('confirm-dialog');
   $('confirm-message').textContent = message;
@@ -1070,25 +1093,29 @@ function resetResults(message: string) {
   readingPanel.reset();
   manualAi.reset();
   fullAudit.reset(true);
+  lighthousePanel.reset();
   setStatus(message);
   if (isShown($('manual'))) void renderManual();
   else void refreshManualProgress();
 }
 interface TabState {
-  page: PageAudit;
+  /** 自動検査の結果（Lighthouseだけ実行したタブではnull） */
+  page: PageAudit | null;
   validator: ValidatorRun[];
   manualAutomation: ManualAutomationResult[];
   manualStatus: string;
-  ai: AiPanelSnapshot;
-  reading: ReadingSnapshot;
-  manualAi: ManualAiSnapshot;
-  fullAudit: FullAuditSnapshot;
+  ai?: AiPanelSnapshot;
+  reading?: ReadingSnapshot;
+  manualAi?: ManualAiSnapshot;
+  fullAudit?: FullAuditSnapshot;
+  lighthouse?: LighthouseSnapshot;
 }
 /** タブごとの検査結果（サイドパネルを閉じるまで保持します） */
 const tabStates = new Map<number, TabState>();
 function saveTabState() {
   if (tabId === undefined) return;
-  if (!page) {
+  const lighthouse = lighthousePanel.snapshot();
+  if (!page && !lighthouse.summary) {
     tabStates.delete(tabId);
     return;
   }
@@ -1101,9 +1128,34 @@ function saveTabState() {
     reading: readingPanel.snapshot(),
     manualAi: manualAi.snapshot(),
     fullAudit: fullAudit.snapshot(),
+    lighthouse,
   });
 }
+/**
+ * PageSpeed Insightsの検査中に別のタブへ切り替えていたら、結果を検査したタブの状態へ保存します。
+ * 保存した場合はtrueを返します（表示中のタブの結果ならfalse）。
+ */
+function deliverLighthouse(owner: number | undefined, snapshot: LighthouseSnapshot) {
+  if (owner === undefined || owner === tabId) return false;
+  const saved = tabStates.get(owner);
+  if (saved) saved.lighthouse = snapshot;
+  else
+    tabStates.set(owner, {
+      page: null,
+      validator: [],
+      manualAutomation: [],
+      manualStatus: '',
+      lighthouse: snapshot,
+    });
+  setStatus('PageSpeed Insightsでの検査が終わりました。検査したタブに戻ると結果を表示します。');
+  return true;
+}
 function restoreTabState(state: TabState) {
+  if (!state.page) {
+    resetResults('このタブは未検査です。「ページを検査」で検査してください。');
+    lighthousePanel.restore(state.lighthouse);
+    return;
+  }
   page = state.page;
   validator = state.validator;
   if (focusRecording) setFocusRecording(false);
@@ -1113,6 +1165,7 @@ function restoreTabState(state: TabState) {
   readingPanel.restore(state.reading);
   manualAi.restore(state.manualAi);
   fullAudit.restore(state.fullAudit);
+  lighthousePanel.restore(state.lighthouse);
   renderManualAutomation(state.manualAutomation);
   $('manual-assistant-status').textContent = state.manualStatus;
   renderValidator();
@@ -1133,9 +1186,10 @@ async function switchToActiveTab() {
   const saved = tabStates.get(tabId);
   if (saved) {
     restoreTabState(saved);
-    setStatus(
-      `このタブの検査結果（${new Date(saved.page.checkedAt).toLocaleTimeString()}に検査）を表示しています。`,
-    );
+    if (saved.page)
+      setStatus(
+        `このタブの検査結果（${new Date(saved.page.checkedAt).toLocaleTimeString()}に検査）を表示しています。`,
+      );
   } else resetResults('このタブは未検査です。「ページを検査」で検査してください。');
 }
 function watchTabs() {
@@ -1189,6 +1243,8 @@ async function setupSettings() {
   $<HTMLSelectElement>('validator-mode').value = settings.validatorMode;
   $<HTMLInputElement>('confirm-send').checked = settings.confirmBeforeSend;
   $<HTMLInputElement>('ai-translate-auto').checked = settings.aiTranslate;
+  $<HTMLInputElement>('psi-key').value = settings.psiApiKey;
+  lighthousePanel.syncSettings();
   renderIgnoredRules();
   $('ignore-rule-add').addEventListener('click', () => {
     const input = $<HTMLInputElement>('ignore-rule-input');
@@ -1235,6 +1291,7 @@ async function setupSettings() {
       validatorMode: $<HTMLSelectElement>('validator-mode').value as Settings['validatorMode'],
       confirmBeforeSend: $<HTMLInputElement>('confirm-send').checked,
       aiTranslate: $<HTMLInputElement>('ai-translate-auto').checked,
+      psiApiKey: $<HTMLInputElement>('psi-key').value.trim(),
       sanitization,
     };
     await saveSettings(settings);
@@ -1286,6 +1343,35 @@ const manualAi = setupManualAi({
     ).length ?? 0,
   applyDraft: applyManualDraft,
   showTarget,
+});
+const lighthousePanel = setupLighthousePanel({
+  target: () => ({
+    tabId,
+    url: page?.url ?? $('page-url').textContent ?? undefined,
+    title: page?.title,
+  }),
+  settings: () => ({
+    apiKey: settings?.psiApiKey ?? '',
+    strategy: settings?.psiStrategy ?? 'mobile',
+    confirm: settings?.confirmBeforeSend ?? true,
+  }),
+  saveStrategy: (strategy) => {
+    settings = { ...settings, psiStrategy: strategy };
+    void saveSettings(settings);
+  },
+  confirm: confirmDialog,
+  renderList: renderResults,
+  filter: (results) => withoutIgnored(results, settings?.ignoredRules ?? []),
+  axeRuleIds: () =>
+    page
+      ? new Set(
+          page.results
+            .filter((result) => result.category === 'accessibility')
+            .map((result) => result.ruleId),
+        )
+      : null,
+  deliver: deliverLighthouse,
+  onChange: () => renderReport(),
 });
 const fullAudit = setupFullAudit({
   ensureAudit: async () => {
@@ -1347,6 +1433,9 @@ $('json').addEventListener('click', () => {
         validator,
         ai: visible(aiPanel.results()),
         reading: visible(readingPanel.results()),
+        lighthouse: lighthousePanel.summary()
+          ? { ...lighthousePanel.summary(), findings: lighthousePanel.results() }
+          : null,
         ignoredRules: settings.ignoredRules,
         aiReport: fullAudit.report(),
       },
@@ -1364,6 +1453,7 @@ $('csv').addEventListener('click', () => {
       auditToCsv({ ...page, results: visible(page.results) }, validator, [
         ...visible(aiPanel.results()),
         ...visible(readingPanel.results()),
+        ...lighthousePanel.results(),
       ]),
     'text/csv;charset=utf-8',
   );

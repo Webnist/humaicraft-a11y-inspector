@@ -196,6 +196,7 @@ select,
 input[type='search'],
 input[type='text'],
 input[type='url'],
+input[type='password'],
 input:not([type]) {
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -266,6 +267,7 @@ a:focus-visible {
   background: var(--surface-2);
   border-radius: var(--radius);
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   margin-bottom: 14px;
   padding: 3px;
@@ -873,4 +875,94 @@ dialog h2 {
   display: grid;
   gap: 3px;
   max-width: 240px;
+}
+
+/* Lighthouse */
+.drop-zone {
+  align-items: center;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  justify-content: center;
+  margin: 12px 0;
+  padding: 12px;
+  text-align: center;
+}
+.drop-zone p {
+  color: var(--text-muted);
+  margin: 0;
+}
+.drop-zone[data-dragging] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.howto {
+  margin: 0;
+  padding-left: 22px;
+}
+.howto li {
+  margin: 4px 0;
+}
+.lighthouse-meta {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.warning {
+  background: var(--warning-soft);
+  border-radius: 6px;
+  color: var(--warning);
+  padding: 6px 8px;
+}
+.warning-list {
+  color: var(--warning);
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.warning-list:empty {
+  display: none;
+}
+.score-tile {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: grid;
+  justify-items: center;
+  padding: 8px 6px;
+  text-align: center;
+}
+.score-tile strong {
+  border: 3px solid var(--neutral);
+  border-radius: 999px;
+  display: grid;
+  font-size: 1.2857rem;
+  height: 3em;
+  order: -1;
+  place-items: center;
+  width: 3em;
+}
+.score-tile span {
+  color: var(--text-muted);
+  font-size: 0.8571rem;
+  margin-top: 4px;
+}
+.score-tile[data-rating='good'] strong,
+.metrics dd[data-rating='good'] {
+  border-color: var(--success);
+  color: var(--success);
+}
+.score-tile[data-rating='average'] strong,
+.metrics dd[data-rating='average'] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.score-tile[data-rating='poor'] strong,
+.metrics dd[data-rating='poor'] {
+  border-color: var(--critical);
+  color: var(--critical);
+}
+.metrics dd {
+  font-weight: 700;
 }

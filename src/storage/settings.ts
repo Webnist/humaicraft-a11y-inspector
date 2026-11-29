@@ -24,6 +24,10 @@ export interface Settings {
   aiTranslate: boolean;
   /** サイドパネルの文字サイズ */
   fontSize: FontSize;
+  /** PageSpeed Insights APIのキー（任意） */
+  psiApiKey: string;
+  /** PageSpeed Insightsで検査する端末 */
+  psiStrategy: 'mobile' | 'desktop';
 }
 export const DEFAULT_SETTINGS: Settings = {
   validatorEndpoint: 'https://validator.w3.org/nu/?out=json',
@@ -44,6 +48,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ignoredRuleLabels: {},
   aiTranslate: true,
   fontSize: 'medium',
+  psiApiKey: '',
+  psiStrategy: 'mobile',
 };
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get('settings');
@@ -59,6 +65,8 @@ export async function loadSettings(): Promise<Settings> {
       : [],
     ignoredRuleLabels: { ...partial.ignoredRuleLabels },
     fontSize: isFontSize(partial.fontSize) ? partial.fontSize : DEFAULT_SETTINGS.fontSize,
+    psiApiKey: typeof partial.psiApiKey === 'string' ? partial.psiApiKey : '',
+    psiStrategy: partial.psiStrategy === 'desktop' ? 'desktop' : 'mobile',
   };
 }
 export const saveSettings = (settings: Settings) => chrome.storage.local.set({ settings });

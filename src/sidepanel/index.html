@@ -137,7 +137,16 @@
             tabindex="-1"
             type="button"
           >
-            HTML・CSS<span class="count" id="count-html"></span>
+            HTML・CSS<span class="count" id="count-html"></span></button
+          ><button
+            role="tab"
+            id="tab-lighthouse"
+            aria-selected="false"
+            aria-controls="lighthouse"
+            tabindex="-1"
+            type="button"
+          >
+            Lighthouse<span class="count" id="count-lighthouse"></span>
           </button>
         </div>
         <section
@@ -227,6 +236,74 @@
           </div>
           <p id="validator-summary" class="summary" role="status"></p>
           <div id="validator-results"></div>
+        </section>
+        <section
+          id="lighthouse"
+          role="tabpanel"
+          aria-labelledby="tab-lighthouse"
+          tabindex="0"
+          hidden
+        >
+          <h2>Lighthouse</h2>
+          <p class="hint">
+            公開ページはPageSpeed
+            Insights（Googleのサーバーで実行）で検査できます。ローカル環境やログインが必要なページは、DevToolsのLighthouseで検査して保存したJSONを読み込んでください。
+          </p>
+          <div class="actions">
+            <button id="lighthouse-run" type="button" class="primary">
+              PageSpeed Insightsで検査</button
+            ><label
+              >端末<select id="lighthouse-strategy">
+                <option value="mobile">モバイル</option>
+                <option value="desktop">デスクトップ</option>
+              </select></label
+            ><button id="lighthouse-cancel" type="button" hidden>中止</button>
+          </div>
+          <div id="lighthouse-drop" class="drop-zone">
+            <p>LighthouseのJSONファイルをここにドロップ</p>
+            <button id="lighthouse-file-button" type="button">JSONファイルを選択</button>
+            <input id="lighthouse-file" type="file" accept=".json,application/json" hidden />
+          </div>
+          <details class="block">
+            <summary>DevToolsのLighthouseでJSONを作る手順</summary>
+            <ol class="howto">
+              <li>
+                検査するページでDevToolsを開き（Mac: ⌘+⌥+I、Windows:
+                F12）、「Lighthouse」パネルを選びます。
+              </li>
+              <li>
+                モードを選びます。読み込み時の性能は「ナビゲーション」、モーダルを開いた状態など操作後の画面は「スナップショット」が向いています。
+              </li>
+              <li>「ページ読み込みを分析」（または「ページの状態を分析」）を押します。</li>
+              <li>
+                レポート右上の「︙」から「Save as
+                JSON」を選び、保存したファイルをここに読み込みます。
+              </li>
+            </ol>
+            <p class="hint">
+              CLIの場合:
+              <code
+                >npx lighthouse http://localhost:3000 --output=json --output-path=./lighthouse.json
+                --locale=ja</code
+              >
+            </p>
+            <p class="hint">
+              パフォーマンスはほかの拡張機能の影響を受けるため、シークレットウィンドウで計測すると安定します。
+            </p>
+          </details>
+          <p id="lighthouse-status" role="status" aria-live="polite"></p>
+          <div id="lighthouse-report" hidden>
+            <p id="lighthouse-meta" class="hint lighthouse-meta"></p>
+            <p id="lighthouse-url-warning" class="warning" hidden></p>
+            <ul id="lighthouse-scores" class="tiles" aria-label="カテゴリのスコア"></ul>
+            <details class="block" id="lighthouse-metrics-block">
+              <summary>パフォーマンスの指標</summary>
+              <dl id="lighthouse-metrics" class="metrics"></dl>
+            </details>
+            <ul id="lighthouse-warnings" class="warning-list"></ul>
+            <p id="lighthouse-summary" class="summary"></p>
+            <div id="lighthouse-results"></div>
+          </div>
         </section>
       </section>
 
@@ -389,6 +466,19 @@
             <legend>送信前に除去</legend>
             <div id="sanitize-options"></div>
           </fieldset>
+          <h3>PageSpeed Insights</h3>
+          <label
+            >APIキー（任意）<input
+              id="psi-key"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="psi-key-hint"
+          /></label>
+          <p id="psi-key-hint" class="hint">
+            未指定でも少量なら使えます。上限に達する場合は、Google CloudでPageSpeed Insights
+            APIのキーを作成して入力してください。キーはこの端末のブラウザ内にだけ保存されます。
+          </p>
           <h3>AI</h3>
           <label class="check"
             ><input id="ai-translate-auto" type="checkbox" />
