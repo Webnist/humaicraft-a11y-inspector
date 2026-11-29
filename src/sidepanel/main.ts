@@ -4,7 +4,14 @@ import type { ValidatorRun, ValidatorTarget } from '../types/validator';
 import type { FocusRecord, ManualAutomationResult } from '../types/manual';
 import { permissionPattern, SEVERITY_LABELS, unsupportedPageReason } from '../shared/constants';
 import { sanitizeHtml } from '../content/sanitizer';
-import { loadSettings, saveSettings, type Settings } from '../storage/settings';
+import {
+  addIgnoredRule,
+  loadSettings,
+  removeIgnoredRule,
+  saveSettings,
+  withoutIgnored,
+  type Settings,
+} from '../storage/settings';
 import { validateHtml } from '../validator/client';
 import {
   CSS_VALIDATOR_INTERVAL,
@@ -33,6 +40,12 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   manual: '手動確認',
 };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+/** 除外ルールに該当する指摘を取り除きます。 */
+const visible = (results: AuditResult[]) => withoutIgnored(results, settings?.ignoredRules ?? []);
+const hiddenNote = (all: AuditResult[]) => {
+  const hidden = all.length - visible(all).length;
+  return hidden ? `、除外ルールにより${hidden}件を非表示` : '';
+};
 let tabId: number | undefined;
 let page: PageAudit | null = null;
 let validator: ValidatorRun[] = [];
@@ -163,7 +176,7 @@ async function runAudit() {
     aiPanel.autoTranslate();
     $('audit').textContent = '再検査';
     setStatus(
-      `${page.results.length}件の指摘候補を検出しました。自動検査だけではWCAG準拠を保証しません。${page.notices.join(' ')}`,
+      `${visible(page.results).length}件の指摘候補を検出しました。自動検査だけではWCAG準拠を保証しません。${page.notices.join(' ')}`,
     );
   } finally {
     setBusy(false);
@@ -238,8 +251,47 @@ function card(result: AuditResult) {
     });
     actions.append(copy);
   }
+  const ignore = text('button', 'このルールを除外');
+  ignore.type = 'button';
+  ignore.addEventListener('click', () => void ignoreRule(result.ruleId, result.title));
+  actions.append(ignore);
   el.append(actions);
   return el;
+}
+/** 除外ルールを変更して保存し、すべての結果表示に反映します。 */
+async function updateIgnoredRules(next: Settings) {
+  settings = next;
+  await saveSettings(settings);
+  render();
+  aiPanel.refresh();
+  readingPanel.refresh();
+  renderIgnoredRules();
+}
+async function ignoreRule(ruleId: string, title: string) {
+  await updateIgnoredRules(addIgnoredRule(settings, ruleId, title));
+  setStatus(`「${title}」（${ruleId}）を除外しました。設定タブの「除外ルール」から戻せます。`);
+}
+function renderIgnoredRules() {
+  const ids = settings?.ignoredRules ?? [];
+  $('ignored-rules').replaceChildren(
+    ...(ids.length
+      ? ids.map((id) => {
+          const li = document.createElement('li');
+          const label = settings.ignoredRuleLabels[id];
+          li.append(text('span', label ? `${label}（${id}）` : id));
+          const remove = text('button', '除外を解除');
+          remove.type = 'button';
+          remove.setAttribute('aria-label', `${label || id}の除外を解除`);
+          remove.addEventListener('click', () => {
+            void updateIgnoredRules(removeIgnoredRule(settings, id)).then(() =>
+              setStatus(`「${label || id}」の除外を解除しました。`),
+            );
+          });
+          li.append(remove);
+          return li;
+        })
+      : [text('li', '除外しているルールはありません。')]),
+  );
 }
 async function showTarget(selector: string, title: string) {
   const response = (await sendToInspector(
@@ -277,17 +329,19 @@ function structureItem(label: string, selector: string, indent = 0) {
 }
 function render() {
   if (!page) return;
-  const axe = page.results.filter((r) => r.category === 'accessibility');
+  const allAxe = page.results.filter((r) => r.category === 'accessibility');
+  const axe = visible(allAxe);
   const visibleAxe = filtered(axe, {
     severity: $<HTMLSelectElement>('severity').value,
     query: $<HTMLInputElement>('search').value,
   });
   $('summary').textContent =
-    `指摘候補 ${axe.length}件（表示 ${visibleAxe.length}件） / 合格ルール ${page.passes}件`;
+    `指摘候補 ${axe.length}件（表示 ${visibleAxe.length}件${hiddenNote(allAxe)}） / 合格ルール ${page.passes}件`;
   $('results').replaceChildren(
     ...(visibleAxe.length ? visibleAxe.map(card) : [emptyMessage('該当する指摘はありません。')]),
   );
-  const custom = page.results.filter((r) => r.category !== 'accessibility');
+  const allCustom = page.results.filter((r) => r.category !== 'accessibility');
+  const custom = visible(allCustom);
   const categorySelect = $<HTMLSelectElement>('structure-category');
   const selectedCategory = categorySelect.value;
   categorySelect.replaceChildren(
@@ -305,7 +359,7 @@ function render() {
     category: categorySelect.value,
   });
   $('structure-summary').textContent =
-    `独自ルールの指摘 ${custom.length}件（表示 ${visibleCustom.length}件）`;
+    `独自ルールの指摘 ${custom.length}件（表示 ${visibleCustom.length}件${hiddenNote(allCustom)}）`;
   $('structure-results').replaceChildren(
     ...(visibleCustom.length
       ? visibleCustom.map(card)
@@ -370,7 +424,7 @@ function renderReport() {
     (key) =>
       [
         SEVERITY_LABELS[key as keyof typeof SEVERITY_LABELS],
-        page!.results.filter((result) => result.severity === key).length,
+        visible(page!.results).filter((result) => result.severity === key).length,
       ] as const,
   );
   const validatorMessages = validator.flatMap((run) => run.messages);
@@ -383,8 +437,9 @@ function renderReport() {
       ...counts,
       ['W3Cエラー', validatorMessages.filter((message) => message.type === 'error').length],
       ['W3C警告', validatorMessages.filter((message) => message.type === 'warning').length],
-      ['AI確認の指摘候補', aiPanel.results().length],
-      ['読み上げ確認の指摘候補', readingPanel.results().length],
+      ['AI確認の指摘候補', visible(aiPanel.results()).length],
+      ['読み上げ確認の指摘候補', visible(readingPanel.results()).length],
+      ['除外ルール', settings?.ignoredRules.length ?? 0],
     ].flatMap(([key, value]) => [text('dt', String(key)), text('dd', String(value))]),
   );
 }
@@ -756,6 +811,16 @@ async function setupSettings() {
   $<HTMLSelectElement>('validator-mode').value = settings.validatorMode;
   $<HTMLInputElement>('confirm-send').checked = settings.confirmBeforeSend;
   $<HTMLInputElement>('ai-translate-auto').checked = settings.aiTranslate;
+  renderIgnoredRules();
+  $('ignore-rule-add').addEventListener('click', () => {
+    const input = $<HTMLInputElement>('ignore-rule-input');
+    const id = input.value.trim();
+    if (!id) return setStatus('除外するルールIDを入力してください。');
+    void updateIgnoredRules(addIgnoredRule(settings, id)).then(() => {
+      input.value = '';
+      setStatus(`ルール「${id}」を除外しました。`);
+    });
+  });
   const labels: { key: keyof Settings['sanitization']; label: string }[] = [
     { key: 'inputValues', label: 'inputのvalue' },
     { key: 'textareaValues', label: 'textareaの内容' },
@@ -807,6 +872,7 @@ const aiPanel = setupAiPanel({
   },
   englishTexts,
   autoTranslate: () => settings?.aiTranslate ?? false,
+  filter: visible,
 });
 /** 手動確認の下書きをチェックリストへ反映します（「要確認」は判定を変えずメモだけ入れます）。 */
 function applyManualDraft(draft: ManualDraft) {
@@ -831,6 +897,7 @@ const readingPanel = setupReadingPanel({
   card,
   showTarget,
   onChange: () => renderReport(),
+  filter: visible,
 });
 const manualAi = setupManualAi({
   send: (message) => sendToInspector(message, missingPage),
@@ -877,7 +944,14 @@ $('json').addEventListener('click', () => {
   download(
     reportFileName(page.url, page.checkedAt, 'json'),
     JSON.stringify(
-      { ...page, validator, ai: aiPanel.results(), reading: readingPanel.results() },
+      {
+        ...page,
+        results: visible(page.results),
+        validator,
+        ai: visible(aiPanel.results()),
+        reading: visible(readingPanel.results()),
+        ignoredRules: settings.ignoredRules,
+      },
       null,
       2,
     ),
@@ -888,7 +962,11 @@ $('csv').addEventListener('click', () => {
   if (!page) return setStatus('先にページを検査してください。');
   download(
     reportFileName(page.url, page.checkedAt, 'csv'),
-    UTF8_BOM + auditToCsv(page, validator, [...aiPanel.results(), ...readingPanel.results()]),
+    UTF8_BOM +
+      auditToCsv({ ...page, results: visible(page.results) }, validator, [
+        ...visible(aiPanel.results()),
+        ...visible(readingPanel.results()),
+      ]),
     'text/csv;charset=utf-8',
   );
 });

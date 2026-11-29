@@ -271,6 +271,22 @@
           </fieldset>
           <button type="submit" class="primary">設定を保存</button>
         </form>
+        <section aria-labelledby="ignored-rules-heading">
+          <h3 id="ignored-rules-heading">除外ルール</h3>
+          <p>
+            除外したルールの指摘は、検査結果・AI確認・読み上げ確認・レポートに表示されません。各指摘の「このルールを除外」から追加できます。変更はすぐに保存されます。
+          </p>
+          <ul id="ignored-rules" class="ignored-rules"></ul>
+          <div class="actions">
+            <label
+              >ルールID<input
+                id="ignore-rule-input"
+                type="text"
+                placeholder="例: color-contrast"
+                autocomplete="off" /></label
+            ><button id="ignore-rule-add" type="button">除外に追加</button>
+          </div>
+        </section>
       </section>
     </main>
     <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">

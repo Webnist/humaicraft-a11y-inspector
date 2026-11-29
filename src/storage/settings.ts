@@ -4,7 +4,10 @@ export interface Settings {
   validatorMode: 'dom' | 'source' | 'both';
   confirmBeforeSend: boolean;
   sanitization: SanitizeOptions;
+  /** 検査結果から除外するルールID */
   ignoredRules: string[];
+  /** 除外ルールの表示名（ルールID→タイトル） */
+  ignoredRuleLabels: Record<string, string>;
   /** 検査後に英語のメッセージをTranslator APIで自動翻訳する */
   aiTranslate: boolean;
 }
@@ -24,6 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
     passwords: true,
   },
   ignoredRules: [],
+  ignoredRuleLabels: {},
   aiTranslate: true,
 };
 export async function loadSettings(): Promise<Settings> {
@@ -35,6 +39,43 @@ export async function loadSettings(): Promise<Settings> {
     ...DEFAULT_SETTINGS,
     ...partial,
     sanitization: { ...DEFAULT_SETTINGS.sanitization, ...partial.sanitization },
+    ignoredRules: Array.isArray(partial.ignoredRules)
+      ? partial.ignoredRules.filter((id): id is string => typeof id === 'string')
+      : [],
+    ignoredRuleLabels: { ...partial.ignoredRuleLabels },
   };
 }
 export const saveSettings = (settings: Settings) => chrome.storage.local.set({ settings });
+
+/** 除外ルールに追加した設定を返します（元の設定は変更しません）。 */
+export function addIgnoredRule(settings: Settings, ruleId: string, label = ''): Settings {
+  const id = ruleId.trim();
+  if (!id || settings.ignoredRules.includes(id)) return settings;
+  return {
+    ...settings,
+    ignoredRules: [...settings.ignoredRules, id],
+    ignoredRuleLabels: label
+      ? { ...settings.ignoredRuleLabels, [id]: label }
+      : settings.ignoredRuleLabels,
+  };
+}
+
+export function removeIgnoredRule(settings: Settings, ruleId: string): Settings {
+  const ignoredRuleLabels = { ...settings.ignoredRuleLabels };
+  delete ignoredRuleLabels[ruleId];
+  return {
+    ...settings,
+    ignoredRules: settings.ignoredRules.filter((id) => id !== ruleId),
+    ignoredRuleLabels,
+  };
+}
+
+/** 除外ルールに該当する指摘を取り除きます。 */
+export function withoutIgnored<T extends { ruleId: string }>(
+  results: T[],
+  ignored: readonly string[],
+): T[] {
+  if (!ignored.length) return results;
+  const set = new Set(ignored);
+  return results.filter((result) => !set.has(result.ruleId));
+}

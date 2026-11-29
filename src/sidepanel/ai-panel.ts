@@ -42,6 +42,8 @@ export interface AiPanelDeps {
   rerender: () => void;
   englishTexts: () => string[];
   autoTranslate: () => boolean;
+  /** 除外ルールに該当する指摘を取り除きます。 */
+  filter: (results: AuditResult[]) => AuditResult[];
 }
 
 const STATUS_LABELS: Record<FeatureStatus, string> = {
@@ -73,7 +75,7 @@ export function setupAiPanel(deps: AiPanelDeps) {
         : `${label}のモデルをダウンロード中… ${Math.round(ratio * 100)}%`);
 
   function render() {
-    const all = [...results.values()].flat();
+    const all = deps.filter([...results.values()].flat());
     $('ai-summary').textContent = results.size
       ? `AIによる指摘候補 ${all.length}件（Gemini Nanoの推測です）`
       : '';
@@ -327,6 +329,8 @@ export function setupAiPanel(deps: AiPanelDeps) {
 
   return {
     results: () => [...results.values()].flat(),
+    /** 除外ルールの変更を表示に反映します。 */
+    refresh: render,
     translated: (text: string | undefined) => (text ? translations.get(text.trim()) : undefined),
     reset() {
       controller?.abort();

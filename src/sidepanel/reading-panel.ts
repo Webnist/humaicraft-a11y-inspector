@@ -16,6 +16,8 @@ export interface ReadingPanelDeps {
   showTarget: (selector: string, title: string) => Promise<void>;
   /** 指摘件数が変わったときにレポートを更新します。 */
   onChange: () => void;
+  /** 除外ルールに該当する指摘を取り除きます。 */
+  filter: (results: AuditResult[]) => AuditResult[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,7 +37,9 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
   const speech = typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
 
   function renderResults() {
-    $('reading-results').replaceChildren(...[...orderResults, ...aiResults].map(deps.card));
+    $('reading-results').replaceChildren(
+      ...deps.filter([...orderResults, ...aiResults]).map(deps.card),
+    );
     deps.onChange();
   }
 
@@ -217,6 +221,8 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
 
   return {
     results: () => [...orderResults, ...aiResults],
+    /** 除外ルールの変更を表示に反映します。 */
+    refresh: renderResults,
     reset() {
       stop();
       controller?.abort();
