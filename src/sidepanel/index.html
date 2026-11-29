@@ -230,6 +230,21 @@
           <summary>利用状況</summary>
           <dl id="ai-availability"></dl>
         </details>
+        <section aria-labelledby="ai-full-heading" class="ai-full">
+          <h3 id="ai-full-heading">AI総合検査</h3>
+          <p>
+            自動検査・AI確認・読み上げ確認・手動確認の下書きを順に実行し、WCAG
+            2.2（レベルA・AA）の達成基準ごとに判定候補と所見をまとめます。ページによっては数分かかります。
+          </p>
+          <div class="actions">
+            <button id="ai-full" type="button" class="primary">AI総合検査を実行</button
+            ><button id="ai-full-cancel" type="button" hidden>中止</button
+            ><button id="ai-full-download" type="button" disabled>レポートをMarkdownで保存</button>
+          </div>
+          <p id="ai-full-status" role="status" aria-live="polite"></p>
+          <div id="ai-full-report"></div>
+        </section>
+        <h3>個別のAI確認</h3>
         <div class="actions">
           <button id="ai-alt" type="button">画像のaltを確認</button>
           <button id="ai-text" type="button">リンク・見出しを確認</button>

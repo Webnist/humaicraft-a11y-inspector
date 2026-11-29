@@ -181,7 +181,7 @@ export function setupManualAi(deps: ManualAiDeps) {
     return colorDraft({ ...response, findings }, axeHits);
   }
 
-  async function run() {
+  async function run(): Promise<ManualDraft[]> {
     controller?.abort();
     controller = new AbortController();
     const { signal } = controller;
@@ -221,12 +221,17 @@ export function setupManualAi(deps: ManualAiDeps) {
       $('manual-ai').toggleAttribute('disabled', false);
       $('manual-ai-cancel').hidden = true;
     }
+    return drafts;
   }
 
   $('manual-ai').addEventListener('click', () => void run());
   $('manual-ai-cancel').addEventListener('click', () => controller?.abort());
 
   return {
+    /** AI総合検査用: 4項目の下書きを作って返します。 */
+    run,
+    cancel: () => controller?.abort(),
+    drafts: () => drafts,
     reset() {
       controller?.abort();
       drafts = [];

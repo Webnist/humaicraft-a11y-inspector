@@ -24,6 +24,7 @@ import { download } from '../report/download';
 import { setupAiPanel } from './ai-panel';
 import { setupReadingPanel } from './reading-panel';
 import { setupManualAi } from './manual-ai';
+import { setupFullAudit } from './full-audit';
 import { draftMemo, type ManualDraft } from '../ai/manual';
 const CATEGORY_LABELS: Record<AuditCategory, string> = {
   accessibility: 'アクセシビリティ',
@@ -171,6 +172,7 @@ async function runAudit() {
     aiPanel.reset();
     readingPanel.reset();
     manualAi.reset();
+    fullAudit.reset(false);
     renderValidator();
     render();
     aiPanel.autoTranslate();
@@ -781,6 +783,7 @@ function resetResults(message: string) {
   aiPanel.reset();
   readingPanel.reset();
   manualAi.reset();
+  fullAudit.reset(true);
   setStatus(message);
   if ($('manual').hidden === false) void renderManual();
 }
@@ -909,6 +912,23 @@ const manualAi = setupManualAi({
   applyDraft: applyManualDraft,
   showTarget,
 });
+const fullAudit = setupFullAudit({
+  ensureAudit: async () => {
+    if (!page) await runAudit().catch((error) => setStatus(errorText(error)));
+    return !!page;
+  },
+  page: () => (page ? { url: page.url, title: page.title } : null),
+  results: () =>
+    visible([...(page?.results ?? []), ...aiPanel.results(), ...readingPanel.results()]),
+  notes: () =>
+    settings.ignoredRules.length
+      ? [`除外ルール${settings.ignoredRules.length}件に該当する指摘は含めていません。`]
+      : [],
+  aiPanel,
+  readingPanel,
+  manualAi,
+  showTarget,
+});
 setupTabs();
 watchTabs();
 void setupSettings();
@@ -951,6 +971,7 @@ $('json').addEventListener('click', () => {
         ai: visible(aiPanel.results()),
         reading: visible(readingPanel.results()),
         ignoredRules: settings.ignoredRules,
+        aiReport: fullAudit.report(),
       },
       null,
       2,

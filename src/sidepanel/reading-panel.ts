@@ -223,6 +223,15 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
     results: () => [...orderResults, ...aiResults],
     /** 除外ルールの変更を表示に反映します。 */
     refresh: renderResults,
+    /** AI総合検査用: 読み上げ内容を作成し、AIが使えれば確認まで行います。 */
+    async collectAndReview(signal: AbortSignal) {
+      await collect();
+      if (!signal.aborted && hasBuiltInAI() && items.length) await reviewWithAI();
+    },
+    cancel() {
+      controller?.abort();
+      stop();
+    },
     reset() {
       stop();
       controller?.abort();

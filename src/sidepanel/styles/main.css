@@ -349,3 +349,30 @@ dialog h2 {
   justify-content: space-between;
   padding: 4px 0;
 }
+.ai-full {
+  background: #fff;
+  border: 1px solid #d7dce5;
+  border-radius: 6px;
+  margin: 12px 0;
+  padding: 10px 12px;
+}
+.ai-full h3 {
+  margin-top: 0;
+}
+.ai-full-counts {
+  font-weight: 700;
+}
+.criterion {
+  background: #fff;
+  border: 1px solid #d7dce5;
+  border-left: 5px solid #b54708;
+  border-radius: 6px;
+  margin-top: 8px;
+  padding: 9px 12px;
+}
+.criterion[data-verdict='fail'] {
+  border-left-color: #b42318;
+}
+.criterion h4 {
+  margin: 4px 0;
+}
