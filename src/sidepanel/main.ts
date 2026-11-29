@@ -117,6 +117,20 @@ function setBusy(value: boolean) {
   document.body.setAttribute('aria-busy', String(value));
   if (!value) flushPendingSwitch();
 }
+/** AI総合検査の実行中にタブを切り替えたときの注意（1回の実行につき1回だけ表示します）。 */
+let fullAuditNoticeShown = false;
+async function noticeFullAuditRunning() {
+  if (fullAuditNoticeShown) return;
+  fullAuditNoticeShown = true;
+  const stop = await confirmDialog(
+    'AI総合検査の実行中は、ほかのタブを検査できません。\n検査は今のタブで続けており、完了すると表示中のタブに切り替わります。\n中止すると、すぐに表示中のタブへ切り替わります（AI総合検査は最初からやり直しになります）。',
+    'AI総合検査を実行中です',
+    '中止して切り替える',
+    'このまま続ける',
+  );
+  // 中止すると実行の終了時に、保留していたタブの切り替えが行われます。
+  if (stop && fullAudit.isRunning()) fullAudit.cancel();
+}
 /** 保留していたタブの切り替えを、検査とAI総合検査がどちらも終わっていれば行います。 */
 function flushPendingSwitch() {
   if (!pendingSwitch || busy || fullAudit.isRunning()) return;
@@ -725,11 +739,15 @@ function confirmDialog(
   message: string,
   title = 'W3C Validatorへ送信しますか？',
   okLabel = '送信する',
+  cancelLabel = 'キャンセル',
 ): Promise<boolean> {
-  $('confirm-title').textContent = title;
-  $('confirm-ok').textContent = okLabel;
   // Side Panelではwindow.confirm()が使えない場合があるため、dialog要素で確認します。
   const dialog = $<HTMLDialogElement>('confirm-dialog');
+  // ほかの確認を表示中なら、重ねて開かずに「キャンセル」として扱います。
+  if (dialog.open) return Promise.resolve(false);
+  $('confirm-title').textContent = title;
+  $('confirm-ok').textContent = okLabel;
+  $('confirm-cancel').textContent = cancelLabel;
   $('confirm-message').textContent = message;
   dialog.returnValue = '';
   return new Promise((resolve) => {
@@ -1243,6 +1261,7 @@ function watchTabs() {
           ? 'AI総合検査は検査中のタブで続けています。終わったら、表示中のタブに切り替えます。'
           : '検査が終わったら、表示中のタブに切り替えます。',
       );
+      if (fullAudit.isRunning()) void noticeFullAuditRunning();
       return;
     }
     void switchToActiveTab();
@@ -1549,7 +1568,10 @@ const fullAudit = setupFullAudit({
   manualAi,
   showTarget,
   onChange: renderOverview,
-  onFinish: flushPendingSwitch,
+  onFinish: () => {
+    fullAuditNoticeShown = false;
+    flushPendingSwitch();
+  },
 });
 setupTabs();
 renderOverview();

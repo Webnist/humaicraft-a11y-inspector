@@ -467,6 +467,7 @@ export function setupFullAudit(deps: FullAuditDeps) {
   return {
     report: () => report,
     isRunning: () => running,
+    cancel,
     /** ページの移動・再検査時に結果を消します。実行中は、abortがtrueのときだけ中止します。 */
     reset(abort: boolean) {
       if (running && !abort) return;

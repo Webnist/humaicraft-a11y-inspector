@@ -423,7 +423,7 @@
           <h3 id="ai-full-heading">AI総合検査</h3>
           <p class="hint">
             自動検査・AI確認・読み上げ確認・手動確認の下書きを順に実行し、WCAG
-            2.2（レベルA・AA）の達成基準ごとに判定候補と所見をまとめます。ページによっては数分かかります。
+            2.2（レベルA・AA）の達成基準ごとに判定候補と所見をまとめます。ページによっては数分かかります。実行中は、ほかのタブの検査はできません（完了後に表示中のタブへ切り替わります）。
           </p>
           <div class="actions">
             <button id="ai-full" type="button" class="primary">AI総合検査を実行</button
@@ -570,7 +570,7 @@
       <h2 id="confirm-title">W3C Validatorへ送信しますか？</h2>
       <p id="confirm-message"></p>
       <form method="dialog" class="actions">
-        <button value="cancel" type="submit">キャンセル</button
+        <button id="confirm-cancel" value="cancel" type="submit">キャンセル</button
         ><button id="confirm-ok" value="ok" type="submit" class="primary">送信する</button>
       </form>
     </dialog>
