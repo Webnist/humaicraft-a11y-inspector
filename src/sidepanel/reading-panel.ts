@@ -12,7 +12,8 @@ import { chunk } from '../ai/results';
 
 export interface ReadingPanelDeps {
   send: (message: object) => Promise<{ ok?: boolean; data?: unknown } | undefined>;
-  card: (result: AuditResult) => HTMLElement;
+  /** 指摘をルールごとの折りたたみグループで描画します。 */
+  renderList: (container: HTMLElement, results: AuditResult[]) => void;
   showTarget: (selector: string, title: string) => Promise<void>;
   /** 指摘件数が変わったときにレポートを更新します。 */
   onChange: () => void;
@@ -37,9 +38,7 @@ export function setupReadingPanel(deps: ReadingPanelDeps) {
   const speech = typeof speechSynthesis === 'undefined' ? null : speechSynthesis;
 
   function renderResults() {
-    $('reading-results').replaceChildren(
-      ...deps.filter([...orderResults, ...aiResults]).map(deps.card),
-    );
+    deps.renderList($('reading-results'), deps.filter([...orderResults, ...aiResults]));
     deps.onChange();
   }
 

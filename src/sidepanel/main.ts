@@ -22,6 +22,8 @@ import {
 import { auditToCsv, reportFileName, UTF8_BOM } from '../report/csv';
 import { download } from '../report/download';
 import { setupAiPanel } from './ai-panel';
+import { renderGroupList, type GroupView } from './groups';
+import { groupMessages, groupResults, type ResultGroup } from '../report/group';
 import { setupReadingPanel } from './reading-panel';
 import { setupManualAi } from './manual-ai';
 import { setupFullAudit } from './full-audit';
@@ -206,34 +208,37 @@ function englishTexts() {
     ...validator.flatMap((run) => run.messages.map((message) => message.message)),
   ];
 }
-function card(result: AuditResult) {
-  const el = document.createElement('article');
-  el.className = 'card';
-  el.dataset.severity = result.severity;
-  el.append(
-    text('span', SEVERITY_LABELS[result.severity], 'badge'),
-    text('span', CATEGORY_LABELS[result.category], 'category'),
-    text('h3', result.title),
-    text('p', result.description),
-  );
-  const translatedDescription = aiPanel.translated(englishOf(result));
-  if (translatedDescription)
-    el.append(text('p', `機械翻訳: ${translatedDescription}`, 'translation'));
-  const translatedHelp =
-    result.category === 'accessibility' ? aiPanel.translated(result.help) : undefined;
-  if (translatedHelp)
-    el.append(text('p', `修正のヒント（機械翻訳）: ${translatedHelp}`, 'translation'));
-  if (result.fixExample) el.append(text('p', `改善案: ${result.fixExample}`, 'fix-example'));
-  if (result.selector) el.append(text('code', result.selector));
-  if (result.html) el.append(text('pre', result.html));
-  if (result.wcag?.length) el.append(text('p', `WCAG ${result.wcag.join(' / ')}`));
-  if (result.documentationUrl) {
-    const link = text('a', '解説（英語・Deque University）');
-    link.href = result.documentationUrl;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    el.append(link);
+function descriptionNodes(result: AuditResult) {
+  const nodes: HTMLElement[] = [text('p', result.description)];
+  const translated = aiPanel.translated(englishOf(result));
+  if (translated) nodes.push(text('p', `機械翻訳: ${translated}`, 'translation'));
+  return nodes;
+}
+function copyButton(result: AuditResult) {
+  const kind = result.category === 'css' ? 'CSS' : 'HTML';
+  const copy = text('button', `${kind}をコピー`);
+  copy.type = 'button';
+  copy.addEventListener('click', () => {
+    navigator.clipboard
+      .writeText(result.html ?? '')
+      .then(() => {
+        copy.textContent = 'コピーしました';
+        setStatus(`${kind}をクリップボードへコピーしました。`);
+        setTimeout(() => (copy.textContent = `${kind}をコピー`), 2000);
+      })
+      .catch((error) => setStatus(`コピーできませんでした: ${errorText(error)}`));
+  });
+  return copy;
+}
+/** グループ内の1件分（対象要素ごと）の表示 */
+function resultInstance(result: AuditResult, shared: boolean) {
+  const li = document.createElement('li');
+  if (!shared) {
+    li.append(...descriptionNodes(result));
+    if (result.fixExample) li.append(text('p', `改善案: ${result.fixExample}`, 'fix-example'));
   }
+  if (result.selector) li.append(text('code', result.selector));
+  if (result.html) li.append(text('pre', result.html));
   const actions = document.createElement('div');
   actions.className = 'actions';
   if (result.selector) {
@@ -242,28 +247,68 @@ function card(result: AuditResult) {
     show.addEventListener('click', () => void showTarget(result.selector!, result.title));
     actions.append(show);
   }
-  if (result.html) {
-    const kind = result.category === 'css' ? 'CSS' : 'HTML';
-    const copy = text('button', `${kind}をコピー`);
-    copy.type = 'button';
-    copy.addEventListener('click', () => {
-      navigator.clipboard
-        .writeText(result.html ?? '')
-        .then(() => {
-          copy.textContent = 'コピーしました';
-          setStatus(`${kind}をクリップボードへコピーしました。`);
-          setTimeout(() => (copy.textContent = `${kind}をコピー`), 2000);
-        })
-        .catch((error) => setStatus(`コピーできませんでした: ${errorText(error)}`));
-    });
-    actions.append(copy);
-  }
-  const ignore = text('button', 'このルールを除外');
-  ignore.type = 'button';
-  ignore.addEventListener('click', () => void ignoreRule(result.ruleId, result.title));
-  actions.append(ignore);
-  el.append(actions);
-  return el;
+  if (result.html) actions.append(copyButton(result));
+  if (actions.childElementCount) li.append(actions);
+  return li;
+}
+/** 同じルールの指摘を1つの折りたたみグループとして表示します。 */
+function resultGroupView(group: ResultGroup): GroupView {
+  const first = group.items[0];
+  const shared = group.sharedDescription !== undefined;
+  return {
+    key: group.key,
+    severity: group.severity,
+    summary: [
+      text('span', SEVERITY_LABELS[group.severity], 'badge'),
+      text('span', group.title, 'group-title'),
+      text('span', `${group.items.length}件`, 'group-count'),
+    ],
+    body: () => {
+      const nodes: HTMLElement[] = [];
+      const meta = [CATEGORY_LABELS[first.category]];
+      if (first.wcag?.length) meta.push(`WCAG ${first.wcag.join(' / ')}`);
+      nodes.push(text('p', meta.join(' ・ '), 'category'));
+      if (shared) nodes.push(...descriptionNodes(first));
+      const translatedHelp =
+        first.category === 'accessibility' ? aiPanel.translated(first.help) : undefined;
+      if (translatedHelp)
+        nodes.push(text('p', `修正のヒント（機械翻訳）: ${translatedHelp}`, 'translation'));
+      if (shared && first.fixExample)
+        nodes.push(text('p', `改善案: ${first.fixExample}`, 'fix-example'));
+      if (first.documentationUrl) {
+        const link = text('a', '解説（英語・Deque University）');
+        link.href = first.documentationUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        nodes.push(link);
+      }
+      const instances = group.items
+        .map((result) => resultInstance(result, shared))
+        .filter((li) => li.childElementCount);
+      if (instances.length) {
+        const list = document.createElement('ol');
+        list.className = 'instances';
+        list.append(...instances);
+        nodes.push(list);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const ignore = text('button', 'このルールを除外');
+      ignore.type = 'button';
+      ignore.addEventListener('click', () => void ignoreRule(first.ruleId, first.title));
+      actions.append(ignore);
+      nodes.push(actions);
+      return nodes;
+    },
+  };
+}
+/** 指摘をルールごとの折りたたみグループで描画します。 */
+function renderResults(container: HTMLElement, results: AuditResult[], empty?: string) {
+  const groups = groupResults(results);
+  renderGroupList(container, groups.map(resultGroupView), {
+    caption: `${groups.length}ルール・${results.length}件`,
+    empty,
+  });
 }
 /** 除外ルールを変更して保存し、すべての結果表示に反映します。 */
 async function updateIgnoredRules(next: Settings) {
@@ -322,9 +367,6 @@ function filtered(
       (!q || `${r.title} ${r.description} ${r.ruleId} ${r.selector}`.toLowerCase().includes(q)),
   );
 }
-function emptyMessage(value: string) {
-  return text('p', value, 'empty');
-}
 function structureItem(label: string, selector: string, indent = 0) {
   const li = document.createElement('li');
   li.style.marginInlineStart = `${indent}px`;
@@ -344,9 +386,7 @@ function render() {
   });
   $('summary').textContent =
     `指摘候補 ${axe.length}件（表示 ${visibleAxe.length}件${hiddenNote(allAxe)}） / 合格ルール ${page.passes}件`;
-  $('results').replaceChildren(
-    ...(visibleAxe.length ? visibleAxe.map(card) : [emptyMessage('該当する指摘はありません。')]),
-  );
+  renderResults($('results'), visibleAxe, '該当する指摘はありません。');
   const allCustom = page.results.filter((r) => r.category !== 'accessibility');
   const custom = visible(allCustom);
   const categorySelect = $<HTMLSelectElement>('structure-category');
@@ -367,11 +407,7 @@ function render() {
   });
   $('structure-summary').textContent =
     `独自ルールの指摘 ${custom.length}件（表示 ${visibleCustom.length}件${hiddenNote(allCustom)}）`;
-  $('structure-results').replaceChildren(
-    ...(visibleCustom.length
-      ? visibleCustom.map(card)
-      : [emptyMessage('該当する指摘はありません。')]),
-  );
+  renderResults($('structure-results'), visibleCustom, '該当する指摘はありません。');
   $('headings').replaceChildren(
     ...page.headings.map((h) =>
       structureItem(`H${h.level} ${h.text}`, h.selector, (h.level - 1) * 14),
@@ -385,6 +421,9 @@ function render() {
   $('count-findings').textContent = String(axe.length + custom.length);
   renderReport();
 }
+const VALIDATOR_LABELS = { error: 'エラー', warning: '警告', info: '情報' } as const;
+/** W3C検査の種別を、カードの色分け用の重大度に対応させます。 */
+const VALIDATOR_TONE = { error: 'serious', warning: 'moderate', info: 'info' } as const;
 function renderValidator() {
   const target = $<HTMLSelectElement>('validator-target-filter').value;
   const type = $<HTMLSelectElement>('validator-type-filter').value;
@@ -407,24 +446,43 @@ function renderValidator() {
     : '';
   $('validator-filters').hidden = validator.length === 0;
   $('count-html').textContent = validator.length ? String(errors) : '';
-  $('validator-results').replaceChildren(
-    ...visible.map(({ run, message }) => {
-      const el = document.createElement('article');
-      el.className = 'validator';
-      el.append(
-        text('span', run.label, 'validator-target'),
-        text(
-          'strong',
-          `[${message.type === 'error' ? 'エラー' : message.type === 'warning' ? '警告' : '情報'}] ${message.firstLine ?? '-'}:${message.firstColumn ?? '-'}`,
-        ),
-        text('p', message.message),
-      );
-      if (message.explanation) el.append(text('p', `日本語補足: ${message.explanation}`));
-      const translatedMessage = aiPanel.translated(message.message);
-      if (translatedMessage) el.append(text('p', `機械翻訳: ${translatedMessage}`, 'translation'));
-      if (message.extract) el.append(text('pre', message.extract));
-      return el;
+  const groups = groupMessages(visible);
+  renderGroupList(
+    $('validator-results'),
+    groups.map((group) => {
+      const first = group.items[0].message;
+      return {
+        key: group.key,
+        severity: VALIDATOR_TONE[group.type],
+        summary: [
+          text('span', VALIDATOR_LABELS[group.type], 'badge'),
+          text('span', group.message, 'group-title'),
+          text('span', `${group.items.length}件`, 'group-count'),
+        ],
+        body: () => {
+          const nodes: HTMLElement[] = [];
+          if (first.explanation) nodes.push(text('p', `日本語補足: ${first.explanation}`));
+          const translated = aiPanel.translated(group.message);
+          if (translated) nodes.push(text('p', `機械翻訳: ${translated}`, 'translation'));
+          const list = document.createElement('ol');
+          list.className = 'instances';
+          list.append(
+            ...group.items.map(({ run, message }) => {
+              const li = document.createElement('li');
+              li.append(
+                text('span', run.label, 'validator-target'),
+                text('span', `${message.firstLine ?? '-'}行目:${message.firstColumn ?? '-'}文字目`),
+              );
+              if (message.extract) li.append(text('pre', message.extract));
+              return li;
+            }),
+          );
+          nodes.push(list);
+          return nodes;
+        },
+      };
     }),
+    { caption: `${groups.length}種類・${visible.length}件` },
   );
   if (page) renderReport();
 }
@@ -564,7 +622,10 @@ function renderOverview() {
           : '未実行',
       ],
       ['AI確認', aiAvailable() ? `${visible(aiPanel.results()).length}件` : '利用できません'],
-      ['読み上げ確認', readingCollected() ? `${visible(readingPanel.results()).length}件` : '未実行'],
+      [
+        '読み上げ確認',
+        readingCollected() ? `${visible(readingPanel.results()).length}件` : '未実行',
+      ],
       ['手動確認', `${manualDone}/${manualItems.length}項目 確認済み`],
       [
         'AI総合検査',
@@ -904,7 +965,9 @@ async function stopFocusAssistant() {
 /** 同じタブリストに属するタブ（画面のタブと、指摘・確認作業内のサブタブを別々に扱います） */
 const siblingTabs = (button: HTMLButtonElement) =>
   Array.from(
-    button.closest('[role="tablist"]')!.querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]'),
+    button
+      .closest('[role="tablist"]')!
+      .querySelectorAll<HTMLButtonElement>(':scope > [role="tab"]'),
   );
 /** 要素自身と祖先のどれも非表示でなければtrue。 */
 const isShown = (el: HTMLElement) => !el.closest('[hidden]');
@@ -1076,7 +1139,7 @@ async function setupSettings() {
 }
 const aiPanel = setupAiPanel({
   send: (message) => sendToInspector(message, 'ページが更新されました。もう一度検査してください。'),
-  card,
+  renderList: renderResults,
   rerender: () => {
     render();
     renderValidator();
@@ -1105,7 +1168,7 @@ async function captureScreen() {
 const missingPage = 'ページが更新されました。もう一度検査してください。';
 const readingPanel = setupReadingPanel({
   send: (message) => sendToInspector(message, missingPage),
-  card,
+  renderList: renderResults,
   showTarget,
   onChange: () => renderReport(),
   filter: visible,

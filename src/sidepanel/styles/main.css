@@ -589,6 +589,101 @@ dd {
   padding-left: 20px;
 }
 
+/* 折りたたみグループ */
+.group-toolbar {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 4px 12px;
+  margin: 8px 0 4px;
+}
+.group-toolbar span {
+  margin-inline-end: auto;
+}
+.card.group {
+  padding: 0;
+}
+.card.group > summary {
+  align-items: baseline;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  list-style: none;
+  padding: 9px 12px 9px 28px;
+  position: relative;
+}
+.card.group > summary::-webkit-details-marker {
+  display: none;
+}
+.card.group > summary::before {
+  border-bottom: 2px solid var(--text-muted);
+  border-right: 2px solid var(--text-muted);
+  content: '';
+  height: 7px;
+  left: 11px;
+  position: absolute;
+  top: 15px;
+  transform: rotate(-45deg);
+  width: 7px;
+}
+.card.group[open] > summary::before {
+  top: 13px;
+  transform: rotate(45deg);
+}
+.card.group > summary:hover {
+  background: var(--surface-2);
+}
+.card.group > summary:focus-visible {
+  outline-offset: -3px;
+}
+.group-title {
+  flex: 1 1 160px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.group-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.group-body {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 10px;
+}
+.group-body > p {
+  margin: 4px 0;
+}
+.group-body > .category {
+  display: block;
+  margin-inline-start: 0;
+}
+.instances {
+  margin: 8px 0 0;
+  padding-left: 22px;
+}
+.instances li {
+  border-top: 1px solid var(--border);
+  padding: 6px 0;
+}
+.instances li:first-child {
+  border-top: 0;
+}
+.instances li > p {
+  margin: 2px 0;
+}
+.instances .actions {
+  margin-top: 4px;
+}
+.instances .actions button,
+.group-body > .actions button {
+  font-size: 13px;
+  padding: 4px 9px;
+}
+
 /* W3C検査 */
 .validator {
   border-bottom: 1px solid var(--border);

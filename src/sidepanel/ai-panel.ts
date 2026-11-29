@@ -37,7 +37,8 @@ import { loadImage } from '../ai/image';
 export interface AiPanelDeps {
   /** content scriptへメッセージを送ります（未検査・ページ移動時はundefined）。 */
   send: (message: object) => Promise<{ ok?: boolean; data?: unknown } | undefined>;
-  card: (result: AuditResult) => HTMLElement;
+  /** 指摘をルールごとの折りたたみグループで描画します。 */
+  renderList: (container: HTMLElement, results: AuditResult[]) => void;
   /** 翻訳結果を反映するために検査結果を描画し直します。 */
   rerender: () => void;
   englishTexts: () => string[];
@@ -79,7 +80,7 @@ export function setupAiPanel(deps: AiPanelDeps) {
     $('ai-summary').textContent = results.size
       ? `AIによる指摘候補 ${all.length}件（Gemini Nanoの推測です）`
       : '';
-    $('ai-results').replaceChildren(...all.map(deps.card));
+    deps.renderList($('ai-results'), all);
   }
 
   function setRunning(running: boolean) {
