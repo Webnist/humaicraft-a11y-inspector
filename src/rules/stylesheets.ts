@@ -331,6 +331,207 @@ export function inspectFontSizes(collected: CollectedSheets, doc: Document = doc
   return out;
 }
 
+/** 絶対値の長さをpxに換算します（rem・emは既定の16pxで換算）。換算できなければundefined。 */
+export function lengthToPx(value: string): number | undefined {
+  const match = value.trim().match(/^(-?\d*\.?\d+)(px|pt|rem|em)$/i);
+  if (!match) return undefined;
+  const number = parseFloat(match[1]);
+  const unit = match[2].toLowerCase();
+  return unit === 'px' ? number : unit === 'pt' ? (number * 4) / 3 : number * 16;
+}
+
+/** 値に含まれる関数（clamp・minなど）の引数を、括弧の入れ子を考慮して取り出します。 */
+export function functionArgs(value: string, name: string): string[][] {
+  const out: string[][] = [];
+  const pattern = new RegExp(`\\b${name}\\(`, 'gi');
+  let found: RegExpExecArray | null;
+  while ((found = pattern.exec(value))) {
+    const args: string[] = [];
+    let depth = 0;
+    let current = '';
+    for (let i = found.index + found[0].length; i < value.length; i++) {
+      const char = value[i];
+      if (char === '(') depth += 1;
+      if (char === ')' && depth-- === 0) break;
+      if (char === ',' && depth === 0) {
+        args.push(current.trim());
+        current = '';
+      } else current += char;
+    }
+    args.push(current.trim());
+    out.push(args);
+  }
+  return out;
+}
+
+/**
+ * 画面幅で変わる文字サイズに、200%まで届かない上限が付いているか（例: clamp(16px, 2vw, 20px)、min(4vw, 24px)）。
+ * 拡大すると画面幅（CSS px）が狭くなるため、上限・画面幅の値で頭打ちになり200%まで大きくなりません。
+ */
+export function cappedFontSize(d: Map<string, string>): string | undefined {
+  for (const value of [d.get('font-size'), d.get('font')]) {
+    if (!value || !VIEWPORT_UNIT.test(value)) continue;
+    for (const [min, preferred, max] of functionArgs(value, 'clamp')) {
+      if (!preferred || !VIEWPORT_UNIT.test(preferred)) continue;
+      const low = lengthToPx(min ?? '');
+      const high = lengthToPx(max ?? '');
+      if (low && high && high < low * 2) return value;
+    }
+    for (const args of functionArgs(value, 'min'))
+      // min(4vw, 24px): 小さな画面幅では画面幅だけで決まり、拡大すると文字が小さくなります。
+      if (args.some((arg) => VIEWPORT_UNIT.test(arg)) && args.every((arg) => !/r?em\b/i.test(arg)))
+        return value;
+  }
+  return undefined;
+}
+
+/** -webkit-text-size-adjust: none（スマートフォン等の文字サイズ調整を無効にする指定） */
+export function disablesTextSizeAdjust(d: Map<string, string>): string | undefined {
+  for (const name of ['-webkit-text-size-adjust', 'text-size-adjust', '-moz-text-size-adjust']) {
+    const value = d.get(name);
+    if (value && /^none$/i.test(value.trim())) return `${name}: ${value}`;
+  }
+  return undefined;
+}
+
+const ROOT_SELECTOR = /^(html|:root)$/i;
+const ABSOLUTE_LENGTH = /^-?\d*\.?\d+(px|pt)$/i;
+
+/** html・:rootの文字サイズを絶対値で指定しているか（利用者の文字サイズ設定を無視します）。 */
+export function absoluteRootFontSize(selectorText: string, d: Map<string, string>) {
+  const value = d.get('font-size');
+  if (!value || !ABSOLUTE_LENGTH.test(value.trim())) return undefined;
+  return splitSelectorList(selectorText).some((selector) => ROOT_SELECTOR.test(selector.trim()))
+    ? value
+    : undefined;
+}
+
+/**
+ * 高さを絶対値で固定し、はみ出した内容を隠しているか（拡大すると文字が切れます）。
+ * 1px以下（視覚的に隠すためのスタイル）は対象外です。
+ */
+export function fixedHeightClip(d: Map<string, string>): string | undefined {
+  const overflow = ['overflow', 'overflow-y', 'overflow-block']
+    .map((name) => d.get(name) ?? '')
+    .some((value) => /\b(hidden|clip)\b/i.test(value));
+  if (!overflow) return undefined;
+  for (const name of ['height', 'max-height', 'block-size', 'max-block-size']) {
+    const value = d.get(name)?.trim();
+    if (!value || !ABSOLUTE_LENGTH.test(value)) continue;
+    if ((lengthToPx(value) ?? 0) > 1) return `${name}: ${value}`;
+  }
+  return undefined;
+}
+
+/** 1.4.4: 拡大・文字サイズの変更に関わるCSSの指定を検出します。 */
+export function inspectTextScaling(collected: CollectedSheets, doc: Document = document) {
+  const out: AuditResult[] = [];
+  const counts = { capped: 0, adjust: 0, root: 0, height: 0 };
+  let absoluteFontRules = 0;
+  let absoluteLineHeightRules = 0;
+  const examples: string[] = [];
+  for (const rule of collected.rules) {
+    const d = rule.declarations;
+    const fontSize = d.get('font-size')?.trim() ?? '';
+    const lineHeight = d.get('line-height')?.trim() ?? '';
+    if (ABSOLUTE_LENGTH.test(fontSize)) {
+      absoluteFontRules += 1;
+      if (examples.length < 5) examples.push(`${rule.selectorText} { font-size: ${fontSize} }`);
+    }
+    if (ABSOLUTE_LENGTH.test(lineHeight)) absoluteLineHeightRules += 1;
+
+    const capped = cappedFontSize(d);
+    if (capped && counts.capped < 10) {
+      const element = firstMatch(rule.selectorText, doc);
+      if (element) {
+        counts.capped += 1;
+        out.push(
+          cssResult(
+            'css-font-size-capped',
+            'serious',
+            '画面幅で変わる文字サイズの上限が低く、200%まで大きくなりません',
+            `「${rule.selectorText}」の文字サイズ（${capped}）は画面幅で変わり、上限が下限の2倍未満、または画面幅だけで決まる範囲があります。` +
+              `ブラウザで拡大すると画面幅（CSS px）が狭くなるため、文字が200%まで大きくならない可能性があります。上限を下限の2倍以上にするか、remを加えてください（例: clamp(1rem, 1rem + 1vw, 2.5rem)）。定義元: ${rule.source}`,
+            rule.cssText,
+            element,
+            ['1.4.4'],
+          ),
+        );
+      }
+    }
+
+    const adjust = disablesTextSizeAdjust(d);
+    if (adjust && counts.adjust < 5) {
+      counts.adjust += 1;
+      out.push(
+        cssResult(
+          'css-text-size-adjust-none',
+          'review',
+          '文字サイズの自動調整を無効にしています',
+          `「${rule.selectorText}」の「${adjust}」は、スマートフォンのブラウザなどで利用者が文字サイズを大きくする設定を効かなくする場合があります。` +
+            `指定を削除するか「100%」にしてください。定義元: ${rule.source}`,
+          rule.cssText,
+          firstMatch(rule.selectorText, doc),
+          ['1.4.4'],
+        ),
+      );
+    }
+
+    const root = absoluteRootFontSize(rule.selectorText, d);
+    if (root && counts.root < 3) {
+      counts.root += 1;
+      out.push(
+        cssResult(
+          'css-root-font-size-absolute',
+          'review',
+          '基準の文字サイズを絶対値で指定しています',
+          `「${rule.selectorText}」の文字サイズ（${root}）が絶対値のため、利用者がブラウザで設定した文字サイズ（既定の文字サイズ）が反映されません。` +
+            `ブラウザの拡大では大きくなりますが、文字サイズの設定を使う人のために「100%」や「62.5%」などの相対値にしてください。定義元: ${rule.source}`,
+          rule.cssText,
+          firstMatch(rule.selectorText, doc),
+          ['1.4.4'],
+        ),
+      );
+    }
+
+    const height = fixedHeightClip(d);
+    if (height && counts.height < 10) {
+      const element = firstMatch(rule.selectorText, doc);
+      if (element?.textContent?.trim()) {
+        counts.height += 1;
+        out.push(
+          cssResult(
+            'css-fixed-height-clip',
+            'review',
+            '高さを固定して、はみ出した内容を隠しています',
+            `「${rule.selectorText}」は高さ（${height}）を固定し、はみ出した内容を隠しています。文字を大きくすると内容が切れて読めなくなる可能性があります。` +
+              `min-heightにするか、高さをremで指定してください。「文字サイズ200%」「拡大200%」で実際に確認できます。定義元: ${rule.source}`,
+            rule.cssText,
+            element,
+            ['1.4.4'],
+          ),
+        );
+      }
+    }
+  }
+  if (absoluteFontRules || absoluteLineHeightRules)
+    out.push(
+      cssResult(
+        'css-absolute-font-units',
+        'info',
+        '文字サイズ・行の高さを絶対値（px・pt）で指定しています',
+        `文字サイズの絶対値指定が${absoluteFontRules}件、行の高さの絶対値指定が${absoluteLineHeightRules}件あります。` +
+          'ブラウザの拡大では大きくなるためWCAG 1.4.4の不適合ではありませんが、ブラウザの文字サイズ設定を使う人には反映されません。remやem（行の高さは単位なしの数値）での指定をおすすめします。' +
+          (examples.length ? ` 例: ${examples.join(' / ')}` : ''),
+        examples.join('\n'),
+        null,
+        // ベストプラクティスのため、達成基準には紐付けません（AI総合検査では「その他」に分類）。
+        [],
+      ),
+    );
+  return out;
+}
+
 export function inspectStylesheets(doc: Document = document) {
   const collected = collectStylesheets(doc);
   return {
@@ -338,6 +539,7 @@ export function inspectStylesheets(doc: Document = document) {
       ...inspectFocusStyles(collected, doc),
       ...inspectReducedMotion(collected, doc),
       ...inspectFontSizes(collected, doc),
+      ...inspectTextScaling(collected, doc),
     ],
     notices: collected.unreadable
       ? [

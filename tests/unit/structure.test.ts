@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { inspectStructure } from '../../src/rules/structure';
-import { inspectStylesheets, viewportOnlyFontSize } from '../../src/rules/stylesheets';
+import {
+  absoluteRootFontSize,
+  cappedFontSize,
+  disablesTextSizeAdjust,
+  fixedHeightClip,
+  functionArgs,
+  inspectStylesheets,
+  lengthToPx,
+  viewportOnlyFontSize,
+} from '../../src/rules/stylesheets';
 import {
   isTextResized,
   isTextSpacingApplied,
@@ -82,6 +91,61 @@ describe('1.3.1 情報及び関係性', () => {
 });
 
 describe('1.4.4 テキストのサイズ変更', () => {
+  const map = (entries: Record<string, string>) => new Map(Object.entries(entries));
+  it('長さをpxに換算し、関数の引数を括弧の入れ子を考慮して取り出す', () => {
+    expect([
+      lengthToPx('20px'),
+      lengthToPx('1.5rem'),
+      lengthToPx('12pt'),
+      lengthToPx('2vw'),
+    ]).toEqual([20, 24, 16, undefined]);
+    expect(functionArgs('clamp(1rem, calc(1rem + 2vw), 3rem)', 'clamp')).toEqual([
+      ['1rem', 'calc(1rem + 2vw)', '3rem'],
+    ]);
+  });
+  it('画面幅で変わる文字サイズの上限が、下限の2倍未満なら指摘する', () => {
+    expect(cappedFontSize(map({ 'font-size': 'clamp(16px, 2vw, 20px)' }))).toBe(
+      'clamp(16px, 2vw, 20px)',
+    );
+    expect(cappedFontSize(map({ 'font-size': 'clamp(1rem, 2vw, 1.25rem)' }))).toBeTruthy();
+    expect(cappedFontSize(map({ 'font-size': 'min(4vw, 24px)' }))).toBeTruthy();
+    expect(cappedFontSize(map({ 'font-size': 'clamp(1rem, 2vw, 2.5rem)' }))).toBeUndefined();
+    expect(cappedFontSize(map({ 'font-size': 'min(4vw, 1.5rem)' }))).toBeUndefined();
+    expect(cappedFontSize(map({ 'font-size': 'max(1rem, 2vw)' }))).toBeUndefined();
+    expect(cappedFontSize(map({ 'font-size': '16px' }))).toBeUndefined();
+  });
+  it('文字サイズの自動調整の無効化と、基準の文字サイズの絶対値指定を判定する', () => {
+    expect(disablesTextSizeAdjust(map({ '-webkit-text-size-adjust': 'none' }))).toBe(
+      '-webkit-text-size-adjust: none',
+    );
+    expect(disablesTextSizeAdjust(map({ '-webkit-text-size-adjust': '100%' }))).toBeUndefined();
+    expect(absoluteRootFontSize('html', map({ 'font-size': '10px' }))).toBe('10px');
+    expect(absoluteRootFontSize(':root, body', map({ 'font-size': '14px' }))).toBe('14px');
+    expect(absoluteRootFontSize('html', map({ 'font-size': '62.5%' }))).toBeUndefined();
+    expect(absoluteRootFontSize('body', map({ 'font-size': '10px' }))).toBeUndefined();
+  });
+  it('高さを絶対値で固定して内容を隠す指定を判定し、視覚的に隠すための1pxは除く', () => {
+    expect(fixedHeightClip(map({ height: '40px', overflow: 'hidden' }))).toBe('height: 40px');
+    expect(fixedHeightClip(map({ 'max-height': '3em', 'overflow-y': 'clip' }))).toBeUndefined();
+    expect(fixedHeightClip(map({ height: '40px', overflow: 'auto' }))).toBeUndefined();
+    expect(fixedHeightClip(map({ height: '1px', overflow: 'hidden' }))).toBeUndefined();
+  });
+  it('ページのCSSから高さ固定・基準の文字サイズ・絶対値の件数を検出する', () => {
+    document.head.innerHTML =
+      '<style>html { font-size: 10px } .card { height: 40px; overflow: hidden } .empty { height: 40px; overflow: hidden } p { font-size: 14px; line-height: 20px }</style>';
+    document.body.innerHTML =
+      '<div class="card">お知らせ</div><div class="empty"></div><p>本文</p>';
+    const results = inspectStylesheets().results;
+    const byRule = (ruleId: string) => results.filter((result) => result.ruleId === ruleId);
+    expect(byRule('css-fixed-height-clip')).toHaveLength(1);
+    expect(byRule('css-root-font-size-absolute')).toHaveLength(1);
+    const summary = byRule('css-absolute-font-units');
+    expect(summary).toHaveLength(1);
+    expect(summary[0]).toMatchObject({ severity: 'info', wcag: [] });
+    expect(summary[0].description).toContain(
+      '文字サイズの絶対値指定が2件、行の高さの絶対値指定が1件',
+    );
+  });
   it('画面幅の単位だけで決まる文字サイズを判定する', () => {
     expect(viewportOnlyFontSize(new Map([['font-size', '3vw']]))).toBe('3vw');
     expect(viewportOnlyFontSize(new Map([['font-size', '5dvh']]))).toBe('5dvh');
