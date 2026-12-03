@@ -17,6 +17,8 @@ import { collectReadingOrder } from './reading';
 import {
   runManualAutomation,
   isTextResized,
+  recordZoomBaseline,
+  runZoomCheck,
   isTextSpacingApplied,
   setTextResize,
   setTextSpacing,
@@ -121,11 +123,26 @@ function auditOnce() {
 function listen() {
   chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return;
-    const msg = message as { type: string; selector?: string; title?: string; on?: boolean };
+    const msg = message as {
+      type: string;
+      selector?: string;
+      title?: string;
+      on?: boolean;
+      zoom?: number;
+    };
     switch (msg.type) {
       case 'WAI_PING':
         sendResponse({ ok: true });
         return;
+      case 'WAI_ZOOM_BASELINE':
+        recordZoomBaseline();
+        sendResponse({ ok: true });
+        return;
+      case 'WAI_ZOOM_CHECK':
+        runZoomCheck(msg.zoom ?? 2)
+          .then((data) => sendResponse({ ok: true, data }))
+          .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
+        return true;
       case 'WAI_DISPLAY_STATE':
         sendResponse({
           ok: true,

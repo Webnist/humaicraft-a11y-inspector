@@ -306,3 +306,105 @@ function textResizeResults(
     });
   return results;
 }
+
+/** 拡大前に切れていた要素（拡大によって新たに切れた要素だけを数えるため） */
+let zoomBaseline: Set<HTMLElement> | null = null;
+
+/** ページを拡大する前の状態を記録します。 */
+export function recordZoomBaseline() {
+  zoomBaseline = clippedElements();
+}
+
+/** スクロールできる枠の中にある要素か（その枠の中で読めるため、画面外とはみなしません）。 */
+function insideScrollContainer(element: HTMLElement) {
+  for (
+    let parent = element.parentElement;
+    parent && parent !== document.body;
+    parent = parent.parentElement
+  ) {
+    const { overflowX } = getComputedStyle(parent);
+    if (overflowX === 'auto' || overflowX === 'scroll') return true;
+  }
+  return false;
+}
+
+/**
+ * 1.4.4 テキストのサイズ変更（ブラウザの拡大）: ページを拡大した状態で、
+ * 新たに切れた要素、画面の右にはみ出した要素、固定表示の要素が画面を覆う割合、横スクロールを調べます。
+ * 拡大はサイドパネル側（chrome.tabs.setZoom）で行い、反映を待ってから調べます。
+ */
+export async function runZoomCheck(zoom: number, delay = 300): Promise<ManualAutomationResult[]> {
+  // 拡大後の再レイアウト（resize）を待ちます。
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  await nextFrame();
+  const before = zoomBaseline ?? new Set<HTMLElement>();
+  zoomBaseline = null;
+  const width = document.documentElement.clientWidth;
+  const height = window.innerHeight;
+  const clipped = Array.from(clippedElements()).filter((element) => !before.has(element));
+  const elements = Array.from(document.querySelectorAll<HTMLElement>('body *'));
+  const offscreen = elements.filter((element) => {
+    if (
+      !element.childNodes.length ||
+      ![...element.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+      )
+    )
+      return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.right > width + 1 && !insideScrollContainer(element);
+  });
+  // 固定表示（fixed、上端に張り付いたsticky）の要素が画面の高さを覆う割合。入れ子は外側だけ数えます。
+  const pinned = elements.filter((element) => {
+    const { position, display, visibility } = getComputedStyle(element);
+    if (display === 'none' || visibility === 'hidden') return false;
+    if (position === 'fixed') return true;
+    return position === 'sticky' && element.getBoundingClientRect().top <= 1;
+  });
+  const outer = pinned.filter(
+    (element) => !pinned.some((other) => other !== element && other.contains(element)),
+  );
+  const covered = outer.reduce((sum, element) => {
+    const rect = element.getBoundingClientRect();
+    return sum + Math.max(0, Math.min(rect.bottom, height) - Math.max(rect.top, 0));
+  }, 0);
+  const ratio = height ? Math.min(1, covered / height) : 0;
+  const percent = `${Math.round(zoom * 100)}%`;
+  const results: ManualAutomationResult[] = [
+    {
+      id: 'zoom-clip',
+      title: `拡大${percent}（切れ）`,
+      status: clipped.length ? 'review' : 'pass',
+      evidence: clipped.length
+        ? `${percent}に拡大すると、内容が切れて読めなくなる候補を${clipped.length}件検出しました。`
+        : `${percent}に拡大しても、明らかに切れる要素は検出されませんでした。`,
+      selector: clipped[0] ? uniqueSelector(clipped[0]) : undefined,
+    },
+    {
+      id: 'zoom-offscreen',
+      title: `拡大${percent}（画面外へのはみ出し）`,
+      status: offscreen.length ? 'review' : 'pass',
+      evidence: offscreen.length
+        ? `${percent}に拡大すると、表示幅（${width}px）の右へはみ出す文字を含む要素が${offscreen.length}件あります。横にスクロールしないと読めない、または読めなくなっていないか確認してください。`
+        : `${percent}に拡大しても（表示幅 ${width}px）、画面の右へはみ出す文字は検出されませんでした。`,
+      selector: offscreen[0] ? uniqueSelector(offscreen[0]) : undefined,
+    },
+    {
+      id: 'zoom-fixed',
+      title: `拡大${percent}（固定表示の要素）`,
+      status: ratio > 0.3 ? 'review' : 'pass',
+      evidence: outer.length
+        ? `固定表示の要素（ヘッダー・バナーなど）が画面の高さの約${Math.round(ratio * 100)}%を覆っています。${ratio > 0.3 ? '本文を読める範囲が狭くなっていないか確認してください。' : ''}`
+        : '固定表示の要素はありません。',
+      selector: outer[0] && ratio > 0.3 ? uniqueSelector(outer[0]) : undefined,
+    },
+  ];
+  if (hasHorizontalScroll())
+    results.push({
+      id: 'zoom-scroll',
+      title: `拡大${percent}（横スクロール）`,
+      status: 'info',
+      evidence: `${percent}に拡大すると、ページ全体に横スクロールが発生します（文書幅 ${document.documentElement.scrollWidth}px / 表示幅 ${width}px）。`,
+    });
+  return results;
+}

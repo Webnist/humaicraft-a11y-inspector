@@ -4,7 +4,9 @@ import { inspectStylesheets, viewportOnlyFontSize } from '../../src/rules/styles
 import {
   isTextResized,
   isTextSpacingApplied,
+  recordZoomBaseline,
   runTextResizeTest,
+  runZoomCheck,
   setTextResize,
   setTextSpacing,
 } from '../../src/content/manual-assistant';
@@ -125,6 +127,19 @@ describe('1.4.4 テキストのサイズ変更', () => {
     expect(p.style.getPropertyValue('font-size')).toBe('14px');
     expect(p.style.getPropertyPriority('font-size')).toBe('important');
     expect(document.querySelector('span')!.getAttribute('style')).toBeFalsy();
+  });
+  it('拡大後の確認で、切れ・画面外・固定表示の3項目を返す', async () => {
+    document.body.innerHTML = '<header style="position: fixed">ヘッダー</header><p>本文</p>';
+    recordZoomBaseline();
+    const results = await runZoomCheck(2, 0);
+    expect(results.map((result) => [result.id, result.title])).toEqual([
+      ['zoom-clip', '拡大200%（切れ）'],
+      ['zoom-offscreen', '拡大200%（画面外へのはみ出し）'],
+      ['zoom-fixed', '拡大200%（固定表示の要素）'],
+    ]);
+    // jsdomでは要素の大きさが0のため、画面を覆う割合は0%として扱う
+    expect(results[2]).toMatchObject({ status: 'pass' });
+    expect(results[2].evidence).toContain('約0%');
   });
   it('文字間隔の変更をオンにすると適用したままにし、オフで取り除く', async () => {
     document.body.innerHTML = '<p>本文</p>';

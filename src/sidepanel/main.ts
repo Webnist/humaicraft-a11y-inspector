@@ -996,9 +996,36 @@ function renderManualAutomation(results: ManualAutomationResult[]) {
 const DISPLAY_CHECKS = {
   spacing: { button: 'text-spacing-test', type: 'WAI_TEXT_SPACING', label: '文字間隔の変更' },
   resize: { button: 'text-resize-test', type: 'WAI_TEXT_RESIZE', label: '文字サイズ200%' },
+  zoom: { button: 'zoom-test', type: 'WAI_ZOOM_CHECK', label: '拡大200%' },
 } as const;
 type DisplayCheck = keyof typeof DISPLAY_CHECKS;
-const displayOn: Record<DisplayCheck, boolean> = { spacing: false, resize: false };
+const displayOn: Record<DisplayCheck, boolean> = { spacing: false, resize: false, zoom: false };
+/** ブラウザの拡大の倍率 */
+const ZOOM_FACTOR = 2;
+/** 拡大中のタブと、拡大前の倍率（元に戻すため） */
+const zoomedTabs = new Map<number, number>();
+/** タブを拡大（ブラウザのズーム）して検出するか、元の倍率に戻します。 */
+async function setPageZoom(on: boolean): Promise<ManualAutomationResult[]> {
+  if (tabId === undefined) throw new Error('現在のタブを取得できません。');
+  const id = tabId;
+  if (!on) {
+    // 拡大前の倍率に戻し、サイトごとの倍率の扱い（既定）に戻します。
+    await chrome.tabs.setZoom(id, zoomedTabs.get(id) ?? 0);
+    await chrome.tabs.setZoomSettings(id, { scope: 'per-origin' }).catch(() => undefined);
+    zoomedTabs.delete(id);
+    return [];
+  }
+  await send({ type: 'WAI_ZOOM_BASELINE' });
+  const previous = await chrome.tabs.getZoom(id);
+  // このタブだけを拡大します（同じサイトのほかのタブや、保存済みの倍率は変えません）。
+  await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
+  await chrome.tabs.setZoom(id, ZOOM_FACTOR);
+  zoomedTabs.set(id, previous);
+  const response = (await send({ type: 'WAI_ZOOM_CHECK', zoom: ZOOM_FACTOR })) as
+    { ok?: boolean; data?: ManualAutomationResult[]; error?: string } | undefined;
+  if (!response?.ok) throw new Error(response?.error ?? '拡大後の確認に失敗しました。');
+  return response.data ?? [];
+}
 function setDisplayOn(kind: DisplayCheck, on: boolean) {
   const { button, label } = DISPLAY_CHECKS[kind];
   displayOn[kind] = on;
@@ -1009,6 +1036,23 @@ function setDisplayOn(kind: DisplayCheck, on: boolean) {
 async function toggleDisplay(kind: DisplayCheck) {
   const { type, label } = DISPLAY_CHECKS[kind];
   const on = !displayOn[kind];
+  if (kind === 'zoom') {
+    if (!page) return setStatus('先にページを検査してください。');
+    try {
+      const results = await setPageZoom(on);
+      setDisplayOn(kind, on);
+      if (!on) {
+        $('manual-assistant-status').textContent = `${label}を元の倍率に戻しました。`;
+        return;
+      }
+      renderManualAutomation(results);
+      $('manual-assistant-status').textContent =
+        `ページを${label}にしました。崩れ・重なり・読めない部分がないか確認し、終わったら「${label}を解除」を押してください。`;
+    } catch (error) {
+      $('manual-assistant-status').textContent = `確認に失敗しました: ${errorText(error)}`;
+    }
+    return;
+  }
   const response = (await sendToInspector(
     { type, on },
     'ページが更新されました。もう一度「ページを検査」を実行してください。',
@@ -1035,7 +1079,12 @@ async function syncDisplayState() {
         { ok?: boolean; data?: Record<DisplayCheck, boolean> } | undefined)
     : undefined;
   for (const kind of Object.keys(DISPLAY_CHECKS) as DisplayCheck[])
-    setDisplayOn(kind, !!response?.data?.[kind]);
+    setDisplayOn(
+      kind,
+      kind === 'zoom'
+        ? tabId !== undefined && zoomedTabs.has(tabId)
+        : !!response?.data?.[kind as 'spacing' | 'resize'],
+    );
 }
 async function runManualAssistant(type: 'WAI_MANUAL_AUTO') {
   const response = (await sendToInspector(
@@ -1298,6 +1347,7 @@ async function clearResults() {
       { type: 'WAI_TEXT_RESIZE', on: false },
     ])
       await send(message).catch(() => undefined);
+  if (tabId !== undefined && zoomedTabs.has(tabId)) await setPageZoom(false).catch(() => undefined);
   if (tabId !== undefined) tabStates.delete(tabId);
   resetResults('検査結果をクリアしました。');
 }
@@ -1319,8 +1369,13 @@ function watchTabs() {
     }
     void switchToActiveTab();
   });
-  chrome.tabs.onRemoved.addListener((removedTabId) => tabStates.delete(removedTabId));
+  chrome.tabs.onRemoved.addListener((removedTabId) => {
+    tabStates.delete(removedTabId);
+    zoomedTabs.delete(removedTabId);
+  });
   chrome.tabs.onUpdated.addListener((updatedTabId, change, tab) => {
+    // このタブだけの拡大は、再読み込み・ページ移動で元の倍率に戻ります。
+    if (change.status === 'loading') zoomedTabs.delete(updatedTabId);
     // 裏のタブが再読み込み・移動したら、そのタブの保存済みの結果は使えないため破棄します。
     if (updatedTabId !== tabId) {
       if (change.status === 'loading') tabStates.delete(updatedTabId);
@@ -1667,6 +1722,7 @@ $('validator-search').addEventListener('input', renderValidator);
 $('manual-auto').addEventListener('click', () => void runManualAssistant('WAI_MANUAL_AUTO'));
 $('text-spacing-test').addEventListener('click', () => void toggleDisplay('spacing'));
 $('text-resize-test').addEventListener('click', () => void toggleDisplay('resize'));
+$('zoom-test').addEventListener('click', () => void toggleDisplay('zoom'));
 $('focus-start').addEventListener('click', () => void startFocusAssistant());
 $('focus-stop').addEventListener('click', () => void stopFocusAssistant());
 $('json').addEventListener('click', () => {
