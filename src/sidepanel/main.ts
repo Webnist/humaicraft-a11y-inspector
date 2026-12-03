@@ -16,6 +16,12 @@ import {
   type Settings,
 } from '../storage/settings';
 import { validateHtml } from '../validator/client';
+import {
+  classifyMessage,
+  CLASS_LABELS,
+  CLASS_NOTES,
+  type MessageClass,
+} from '../validator/classify';
 import { aiEnabled, aiLabel, configureAi, hasBuiltInAI } from '../ai/runtime';
 import {
   isLocalEndpoint,
@@ -480,15 +486,34 @@ function render() {
 const VALIDATOR_LABELS = { error: 'エラー', warning: '警告', info: '情報' } as const;
 /** W3C検査の種別を、カードの色分け用の重大度に対応させます。 */
 const VALIDATOR_TONE = { error: 'serious', warning: 'moderate', info: 'info' } as const;
+/** W3C検査の結果の分類を示す小さなラベル */
+function classChip(kind: MessageClass) {
+  const chip = text('span', CLASS_LABELS[kind], 'class-chip');
+  chip.dataset.class = kind;
+  return chip;
+}
 function renderValidator() {
   const target = $<HTMLSelectElement>('validator-target-filter').value;
   const type = $<HTMLSelectElement>('validator-type-filter').value;
+  const classFilter = $<HTMLSelectElement>('validator-class-filter').value;
   const query = $<HTMLInputElement>('validator-search').value.toLowerCase();
-  const all = validator.flatMap((run) => run.messages.map((message) => ({ run, message })));
+  const all = validator.flatMap((run) =>
+    run.messages.map((message) => ({
+      run,
+      message,
+      kind: classifyMessage(run.target, message),
+    })),
+  );
+  const matchesClass = (kind: MessageClass | undefined) =>
+    !classFilter ||
+    (classFilter === 'false-positive'
+      ? kind === 'modern' || kind === 'vendor'
+      : kind === classFilter);
   const visible = all.filter(
-    ({ run, message }) =>
+    ({ run, message, kind }) =>
       (!target || run.target === target) &&
       (!type || message.type === type) &&
+      matchesClass(kind) &&
       (!query ||
         `${message.message} ${message.explanation ?? ''} ${message.extract ?? ''}`
           .toLowerCase()
@@ -497,10 +522,14 @@ function renderValidator() {
   const errors = all.filter(({ message }) => message.type === 'error').length;
   const warnings = all.filter(({ message }) => message.type === 'warning').length;
   const information = all.filter(({ message }) => message.type === 'info').length;
+  const a11y = all.filter(({ kind }) => kind === 'a11y').length;
+  const falsePositive = all.filter(({ kind }) => kind === 'modern' || kind === 'vendor').length;
   $('validator-summary').textContent = validator.length
-    ? `エラー ${errors}件 / 警告 ${warnings}件 / 情報 ${information}件（表示 ${visible.length}件）`
+    ? `エラー ${errors}件 / 警告 ${warnings}件 / 情報 ${information}件（表示 ${visible.length}件）` +
+      ` ・ アクセシビリティに影響しうる ${a11y}件 / 誤検出の可能性 ${falsePositive}件`
     : '';
   $('validator-filters').hidden = validator.length === 0;
+  $('validator-hint').hidden = validator.length === 0;
   $('count-html').textContent = validator.length ? String(errors) : '';
   // 英語のメッセージが残っているときだけ翻訳ボタンを表示します（CSSは日本語で返ります）。
   $('validate-translate').hidden = !all.some(
@@ -511,6 +540,12 @@ function renderValidator() {
     $('validator-results'),
     groups.map((group) => {
       const first = group.items[0].message;
+      // 同じメッセージでも抜粋によって分類が変わる（CSSの新しい書き方など）ため、誤検出の可能性を優先します。
+      const kinds = group.items.map((item) => item.kind);
+      const kind =
+        kinds.find((value) => value === 'modern' || value === 'vendor') ??
+        kinds.find((value) => value === 'a11y') ??
+        kinds.find(Boolean);
       return {
         key: group.key,
         severity: VALIDATOR_TONE[group.type],
@@ -518,10 +553,12 @@ function renderValidator() {
           text('span', VALIDATOR_LABELS[group.type], 'badge'),
           // 翻訳済みなら見出しは日本語にし、原文は開いたときに表示します。
           text('span', aiPanel.translated(group.message) ?? group.message, 'group-title'),
+          ...(kind ? [classChip(kind)] : []),
           text('span', `${group.items.length}件`, 'group-count'),
         ],
         body: () => {
           const nodes: HTMLElement[] = [];
+          if (kind) nodes.push(text('p', CLASS_NOTES[kind], `class-note class-${kind}`));
           if (aiPanel.translated(group.message))
             nodes.push(text('p', `原文: ${group.message}`, 'translation'));
           if (first.explanation) nodes.push(text('p', `補足: ${first.explanation}`));
@@ -543,7 +580,13 @@ function renderValidator() {
         },
       };
     }),
-    { caption: `${groups.length}種類・${visible.length}件` },
+    {
+      caption: `${groups.length}種類・${visible.length}件`,
+      // 初期表示はエラーだけのため、該当なしのときは警告・情報の見方を案内します。
+      empty: validator.length
+        ? '該当する結果はありません。「結果種別」「分類」を変えると、警告・情報なども表示できます。'
+        : undefined,
+    },
   );
   if (page) renderReport();
 }
@@ -679,7 +722,7 @@ function renderOverview() {
       [
         'W3C HTML・CSS',
         validator.length
-          ? `エラー ${messages.filter((m) => m.type === 'error').length}件・警告 ${messages.filter((m) => m.type === 'warning').length}件`
+          ? `エラー ${messages.filter((m) => m.type === 'error').length}件・警告 ${messages.filter((m) => m.type === 'warning').length}件（アクセシビリティに影響しうる ${validator.flatMap((run) => run.messages.filter((m) => classifyMessage(run.target, m) === 'a11y')).length}件）`
           : '未実行',
       ],
       ['AI確認', aiAvailable() ? `${visible(aiPanel.results()).length}件` : '利用できません'],
@@ -1718,6 +1761,7 @@ for (const id of ['severity', 'structure-category', 'structure-severity'])
 for (const id of ['search', 'structure-search']) $(id).addEventListener('input', render);
 $('validator-target-filter').addEventListener('change', renderValidator);
 $('validator-type-filter').addEventListener('change', renderValidator);
+$('validator-class-filter').addEventListener('change', renderValidator);
 $('validator-search').addEventListener('input', renderValidator);
 $('manual-auto').addEventListener('click', () => void runManualAssistant('WAI_MANUAL_AUTO'));
 $('text-spacing-test').addEventListener('click', () => void toggleDisplay('spacing'));

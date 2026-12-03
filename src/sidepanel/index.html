@@ -235,12 +235,23 @@
             ><label
               >結果種別<select id="validator-type-filter">
                 <option value="">すべて</option>
-                <option value="error">エラー</option>
+                <option value="error" selected>エラー</option>
                 <option value="warning">警告</option>
                 <option value="info">情報</option>
               </select></label
+            ><label
+              >分類<select id="validator-class-filter">
+                <option value="">すべて</option>
+                <option value="a11y">アクセシビリティに影響しうる</option>
+                <option value="false-positive">誤検出の可能性（新しい仕様・ベンダー拡張）</option>
+                <option value="syntax">文法のみ</option>
+              </select></label
             ><label>検索<input id="validator-search" type="search" /></label>
           </div>
+          <p class="hint" id="validator-hint" hidden>
+            初期表示はエラーだけです。警告・情報は「結果種別」で表示できます。WCAG
+            2.2では4.1.1（構文解析）が削除されたため、文法の誤りだけではアクセシビリティの不適合にはなりません。
+          </p>
           <p id="validator-summary" class="summary" role="status"></p>
           <div id="validator-results"></div>
         </section>
