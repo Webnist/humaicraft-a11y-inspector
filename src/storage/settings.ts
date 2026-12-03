@@ -56,6 +56,10 @@ export interface Settings {
   aiEndpoint: string;
   /** クラウドのAIへ送信する前に確認する */
   aiConfirmBeforeSend: boolean;
+  /** Baselineの基準（広く利用可能・新しく利用可能・年月を指定） */
+  baselineMode: 'high' | 'low' | 'date';
+  /** 基準を年月で指定するときの年月（YYYY-MM） */
+  baselineMonth: string;
 }
 export const DEFAULT_SETTINGS: Settings = {
   validatorEndpoint: 'https://validator.w3.org/nu/?out=json',
@@ -88,6 +92,8 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   aiEndpoint: DEFAULT_LOCAL_ENDPOINT,
   aiConfirmBeforeSend: true,
+  baselineMode: 'high',
+  baselineMonth: '',
 };
 export async function loadSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get('settings');
@@ -105,6 +111,14 @@ export async function loadSettings(): Promise<Settings> {
     fontSize: isFontSize(partial.fontSize) ? partial.fontSize : DEFAULT_SETTINGS.fontSize,
     psiApiKey: typeof partial.psiApiKey === 'string' ? partial.psiApiKey : '',
     psiStrategy: partial.psiStrategy === 'desktop' ? 'desktop' : 'mobile',
+    baselineMode:
+      partial.baselineMode === 'low' || partial.baselineMode === 'date'
+        ? partial.baselineMode
+        : 'high',
+    baselineMonth:
+      typeof partial.baselineMonth === 'string' && /^\d{4}-\d{2}$/.test(partial.baselineMonth)
+        ? partial.baselineMonth
+        : '',
     aiProvider: isProvider(partial.aiProvider) ? partial.aiProvider : 'nano',
     aiApiKeys: stringMap(partial.aiApiKeys, DEFAULT_SETTINGS.aiApiKeys),
     aiModels: stringMap(partial.aiModels, DEFAULT_SETTINGS.aiModels),

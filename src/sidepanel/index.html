@@ -217,6 +217,8 @@
           <div class="actions">
             <button id="validate" type="button" class="primary">W3C HTML検査</button
             ><button id="validate-css" type="button">W3C CSS検査</button
+            ><button id="validate-css-local" type="button">CSSをローカルで検査</button
+            ><button id="baseline-check" type="button">Baselineを確認</button
             ><button id="validate-translate" type="button" hidden>日本語に翻訳</button>
           </div>
           <details id="sanitize-preview" class="block" hidden>
@@ -254,6 +256,30 @@
           </p>
           <p id="validator-summary" class="summary" role="status"></p>
           <div id="validator-results"></div>
+          <section id="baseline" class="panel-block" aria-labelledby="baseline-heading" hidden>
+            <h3 id="baseline-heading">Baseline（CSS）</h3>
+            <p class="hint">
+              ページのCSSで使っている機能が、主要ブラウザ（Chrome・Edge・Firefox・Safari）でどこまで使えるかを、web-featuresのBaselineのデータで確認します。「広く利用可能」はすべての主要ブラウザが対応してから約2年半経ったもの、「新しく利用可能」はすべての主要ブラウザが対応済みのものです。
+            </p>
+            <div class="filters">
+              <label
+                >基準<select id="baseline-mode">
+                  <option value="high">広く利用可能（Widely available）</option>
+                  <option value="low">新しく利用可能（Newly available）</option>
+                  <option value="date">年月を指定</option>
+                </select></label
+              ><label id="baseline-month-field" hidden
+                >この年月の時点で対応済み<input id="baseline-month" type="month" /></label
+              ><label
+                >表示<select id="baseline-show">
+                  <option value="fail">基準を満たさないものだけ</option>
+                  <option value="">すべて</option>
+                </select></label
+              >
+            </div>
+            <p id="baseline-summary" class="summary" role="status"></p>
+            <div id="baseline-results"></div>
+          </section>
         </section>
         <section
           id="lighthouse"

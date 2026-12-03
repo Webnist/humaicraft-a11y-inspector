@@ -16,6 +16,8 @@ export interface ValidatorResponse {
 export type ValidatorTarget = 'dom' | 'source' | 'css';
 export interface ValidatorRun extends ValidatorResponse {
   target: ValidatorTarget;
+  /** CSSの検査方法（W3Cの検証サービス、または拡張機能の中での検査） */
+  engine?: 'w3c' | 'local';
   label: string;
   characters: number;
   removed: number;

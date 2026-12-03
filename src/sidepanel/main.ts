@@ -118,7 +118,14 @@ let busy = false;
 let pendingSwitch = false;
 function setBusy(value: boolean) {
   busy = value;
-  for (const id of ['audit', 'validate', 'validate-css', 'reset-results'])
+  for (const id of [
+    'audit',
+    'validate',
+    'validate-css',
+    'validate-css-local',
+    'baseline-check',
+    'reset-results',
+  ])
     $(id).toggleAttribute('disabled', value);
   document.body.setAttribute('aria-busy', String(value));
   if (!value) flushPendingSwitch();
@@ -487,8 +494,8 @@ const VALIDATOR_LABELS = { error: 'エラー', warning: '警告', info: '情報'
 /** W3C検査の種別を、カードの色分け用の重大度に対応させます。 */
 const VALIDATOR_TONE = { error: 'serious', warning: 'moderate', info: 'info' } as const;
 /** W3C検査の結果の分類を示す小さなラベル */
-function classChip(kind: MessageClass) {
-  const chip = text('span', CLASS_LABELS[kind], 'class-chip');
+function classChip(kind: MessageClass, label = CLASS_LABELS[kind]) {
+  const chip = text('span', label, 'class-chip');
   chip.dataset.class = kind;
   return chip;
 }
@@ -874,21 +881,27 @@ async function runValidator() {
 /** 1MBを超えるCSSは送信しません（Validatorの負荷と応答時間のため）。 */
 const CSS_SIZE_LIMIT = 1_000_000;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function runCssValidator() {
-  if (!page) return setStatus('先にページを検査してください。');
+/**
+ * 検査対象のCSS（外部CSSとstyle要素）を集めます。
+ * extraOriginsは、取得先の権限と一緒に求める送信先の権限です（W3C CSS検査など）。
+ */
+async function collectCssSources(extraOrigins: string[] = []) {
+  if (!page) {
+    setStatus('先にページを検査してください。');
+    return undefined;
+  }
   const hrefs = page.stylesheets;
   // ユーザー操作の直後に権限を確認します（他の非同期処理の後だと確認画面を出せません）。
   const origins = [
     ...new Set(hrefs.map(permissionPattern).filter((origin): origin is string => !!origin)),
   ];
-  await chrome.permissions
-    .request({ origins: [CSS_VALIDATOR_ORIGIN, ...origins] })
-    .catch(() => false);
+  if (origins.length || extraOrigins.length)
+    await chrome.permissions.request({ origins: [...extraOrigins, ...origins] }).catch(() => false);
   const inline = (await sendToInspector(
     { type: 'WAI_COLLECT_CSS' },
     'ページが更新されました。もう一度検査してください。',
   )) as { ok: boolean; data?: { label: string; text: string }[] } | undefined;
-  if (!inline?.ok) return;
+  if (!inline?.ok) return undefined;
   setBusy(true);
   setStatus('CSSを取得中です…');
   const sources: { label: string; text: string }[] = [];
@@ -908,6 +921,12 @@ async function runCssValidator() {
     setBusy(false);
   }
   sources.push(...(inline.data ?? []));
+  return { sources, skipped };
+}
+async function runCssValidator() {
+  const collected = await collectCssSources([CSS_VALIDATOR_ORIGIN]);
+  if (!collected) return;
+  const { sources, skipped } = collected;
   const sendable = sources.filter((source) => {
     if (source.text.length <= CSS_SIZE_LIMIT) return true;
     skipped.push(`${source.label}（${source.text.length.toLocaleString()}文字のため送信しません）`);
@@ -939,6 +958,7 @@ async function runCssValidator() {
         const response = await validateCss(source.text);
         runs.push({
           target: 'css',
+          engine: 'w3c',
           label: `CSS: ${source.label}`,
           characters: source.text.length,
           removed: 0,
@@ -948,7 +968,11 @@ async function runCssValidator() {
         skipped.push(`${source.label}（検査に失敗: ${errorText(error)}）`);
       }
     }
-    validator = [...validator.filter((run) => run.target !== 'css'), ...runs];
+    // ローカルCSS検査の結果は残し、W3C CSS検査の結果だけを入れ替えます。
+    validator = [
+      ...validator.filter((run) => run.target !== 'css' || run.engine === 'local'),
+      ...runs,
+    ];
     $<HTMLSelectElement>('validator-target-filter').value = 'css';
     renderValidator();
     setStatus(
@@ -958,6 +982,191 @@ async function runCssValidator() {
   } finally {
     setBusy(false);
   }
+}
+/** CSSを拡張機能の中で検査します（外部へは送信しません）。 */
+async function runLocalCssValidator() {
+  const collected = await collectCssSources();
+  if (!collected) return;
+  const { sources, skipped } = collected;
+  if (!sources.length)
+    return setStatus(
+      `検査できるCSSがありません。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+    );
+  setBusy(true);
+  setStatus('CSSをローカルで検査しています…');
+  try {
+    // css-treeは大きいため、使うときだけ読み込みます。
+    const { validateCssLocally } = await import('../validator/local-css');
+    const runs: ValidatorRun[] = sources.map((source) => ({
+      target: 'css',
+      engine: 'local',
+      label: `CSS（ローカル）: ${source.label}`,
+      characters: source.text.length,
+      removed: 0,
+      messages: validateCssLocally(source.text),
+    }));
+    validator = [
+      ...validator.filter((run) => !(run.target === 'css' && run.engine === 'local')),
+      ...runs,
+    ];
+    $<HTMLSelectElement>('validator-target-filter').value = 'css';
+    renderValidator();
+    const count = runs.reduce((sum, run) => sum + run.messages.length, 0);
+    setStatus(
+      `CSS ${runs.length}件をローカルで検査し、${count}件の指摘がありました（このブラウザが受け付ける書き方は除いています）。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+    );
+  } catch (error) {
+    setStatus(`ローカルCSS検査に失敗しました: ${errorText(error)}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---- Baseline（CSS） ----
+type BaselineModule = typeof import('../baseline/usage');
+type BaselineUsages = Awaited<ReturnType<BaselineModule['resolveUsages']>>;
+let baselineUsages: BaselineUsages | null = null;
+let baselineModule: BaselineModule | null = null;
+let baselineData: import('../baseline/build').CssBaselineData | null = null;
+function baselineTarget(): import('../baseline/usage').BaselineTarget {
+  const mode = settings?.baselineMode ?? 'high';
+  if (mode === 'date')
+    return { mode, month: settings.baselineMonth || new Date().toISOString().slice(0, 7) };
+  return { mode };
+}
+const BASELINE_TONE: Record<0 | 1 | 2, string> = { 0: 'serious', 1: 'review', 2: 'info' };
+function renderBaseline() {
+  const section = $('baseline');
+  section.hidden = !baselineUsages;
+  if (!baselineUsages || !baselineModule || !baselineData) return;
+  const { summarizeBaseline, LEVEL_LABELS } = baselineModule;
+  const target = baselineTarget();
+  const all = summarizeBaseline(baselineUsages, baselineData, target);
+  const onlyFailing = $<HTMLSelectElement>('baseline-show').value === 'fail';
+  const shown = onlyFailing ? all.filter((summary) => !summary.meets) : all;
+  const failing = all.filter((summary) => !summary.meets).length;
+  const counts = ([2, 1, 0] as const).map(
+    (level) =>
+      `${LEVEL_LABELS[level]} ${all.filter((summary) => summary.level === level).length}件`,
+  );
+  const targetLabel =
+    target.mode === 'date'
+      ? `${target.month.replace('-', '年')}月の時点で対応済み`
+      : LEVEL_LABELS[target.mode === 'high' ? 2 : 1];
+  $('baseline-summary').textContent =
+    `使用している機能 ${all.length}件（${counts.join(' / ')}）。基準「${targetLabel}」を満たさないもの ${failing}件`;
+  const date = (value: string) =>
+    value
+      ? value.replace(/^≤/, '').slice(0, 7).replace('-', '年') +
+        '月' +
+        (value.startsWith('≤') ? '以前' : '')
+      : '';
+  renderGroupList(
+    $('baseline-results'),
+    shown.map((summary) => ({
+      key: summary.key,
+      severity: summary.meets ? 'info' : BASELINE_TONE[summary.level],
+      summary: [
+        text('span', LEVEL_LABELS[summary.level], 'badge'),
+        text('span', `${summary.usages[0].label}（${summary.feature}）`, 'group-title'),
+        ...(summary.meets ? [] : [classChip('a11y', '基準外')]),
+        text('span', `${summary.usages.length}箇所`, 'group-count'),
+      ],
+      body: () => {
+        const nodes: HTMLElement[] = [
+          text(
+            'p',
+            [
+              summary.low
+                ? `新しく利用可能: ${date(summary.low)}`
+                : 'まだすべての主要ブラウザでは使えません',
+              summary.high ? `広く利用可能: ${date(summary.high)}` : '',
+            ]
+              .filter(Boolean)
+              .join(' / '),
+          ),
+          text('p', `データのキー: ${summary.key}`, 'hint'),
+        ];
+        const link = text('a', 'Web Platform Statusで詳しく見る');
+        link.href = `https://webstatus.dev/features/${encodeURIComponent(summary.featureId)}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        nodes.push(link);
+        const list = document.createElement('ol');
+        list.className = 'instances';
+        list.append(
+          ...summary.usages
+            .slice(0, 20)
+            .map((usage) =>
+              text(
+                'li',
+                `${usage.source}${usage.line ? ` ${usage.line}行目` : ''}: ${usage.label}`,
+              ),
+            ),
+        );
+        if (summary.usages.length > 20)
+          list.append(text('li', `ほか${summary.usages.length - 20}箇所`));
+        nodes.push(list);
+        return nodes;
+      },
+    })),
+    {
+      caption: `${shown.length}機能`,
+      empty: onlyFailing
+        ? '基準を満たさない機能はありません。「表示」を「すべて」にすると、使っている機能をすべて確認できます。'
+        : '確認できる機能はありませんでした。',
+    },
+  );
+}
+/** ページのCSSで使っている機能のBaselineを確認します。 */
+async function runBaselineCheck() {
+  const collected = await collectCssSources();
+  if (!collected) return;
+  const { sources, skipped } = collected;
+  setBusy(true);
+  setStatus('CSSで使っている機能のBaselineを確認しています…');
+  try {
+    // css-treeとBaselineのデータは大きいため、使うときだけ読み込みます。
+    const [module, data] = await Promise.all([
+      import('../baseline/usage'),
+      import('virtual:css-baseline').then((loaded) => loaded.default),
+    ]);
+    baselineModule = module;
+    baselineData = data;
+    baselineUsages = module.resolveUsages(
+      sources.flatMap((source) => module.collectCssCandidates(source.text, source.label)),
+      data,
+    );
+    renderBaseline();
+    $('baseline').scrollIntoView({ block: 'start' });
+    setStatus(
+      `CSS ${sources.length}件で使っている機能のBaselineを確認しました。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+    );
+  } catch (error) {
+    setStatus(`Baselineを確認できませんでした: ${errorText(error)}`);
+  } finally {
+    setBusy(false);
+  }
+}
+function setupBaselineSettings() {
+  const mode = $<HTMLSelectElement>('baseline-mode');
+  const month = $<HTMLInputElement>('baseline-month');
+  mode.value = settings.baselineMode;
+  month.value = settings.baselineMonth || new Date().toISOString().slice(0, 7);
+  $('baseline-month-field').hidden = mode.value !== 'date';
+  const save = () => {
+    settings = {
+      ...settings,
+      baselineMode: mode.value as Settings['baselineMode'],
+      baselineMonth: month.value,
+    };
+    $('baseline-month-field').hidden = mode.value !== 'date';
+    void saveSettings(settings);
+    renderBaseline();
+  };
+  mode.addEventListener('change', save);
+  month.addEventListener('change', save);
+  $('baseline-show').addEventListener('change', renderBaseline);
 }
 type ManualState = Record<string, { status: string; memo: string }>;
 const manualKey = () => `manual:${page?.url || $('page-url').textContent}`;
@@ -1242,6 +1451,8 @@ function setupTabs() {
 function resetResults(message: string) {
   page = null;
   validator = [];
+  baselineUsages = null;
+  renderBaseline();
   manualAutomation = [];
   if (focusRecording) setFocusRecording(false);
   $('audit').textContent = 'ページを検査';
@@ -1289,6 +1500,7 @@ interface TabState {
   manualAi?: ManualAiSnapshot;
   fullAudit?: FullAuditSnapshot;
   lighthouse?: LighthouseSnapshot;
+  baseline?: BaselineUsages | null;
 }
 /** タブごとの検査結果（サイドパネルを閉じるまで保持します） */
 const tabStates = new Map<number, TabState>();
@@ -1309,6 +1521,7 @@ function saveTabState() {
     manualAi: manualAi.snapshot(),
     fullAudit: fullAudit.snapshot(),
     lighthouse,
+    baseline: baselineUsages,
   });
 }
 /**
@@ -1338,6 +1551,8 @@ function restoreTabState(state: TabState) {
   }
   page = state.page;
   validator = state.validator;
+  baselineUsages = state.baseline ?? null;
+  renderBaseline();
   if (focusRecording) setFocusRecording(false);
   $('audit').textContent = '再検査';
   $('sanitize-preview').hidden = true;
@@ -1490,6 +1705,7 @@ async function setupSettings() {
     }),
   );
   setupAiSettings();
+  setupBaselineSettings();
   $('settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const ai = readAiSettings();
@@ -1753,6 +1969,8 @@ $('validate-translate').addEventListener('click', async () => {
   }
 });
 $('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
+$('validate-css-local').addEventListener('click', () => void runLocalCssValidator());
+$('baseline-check').addEventListener('click', () => void runBaselineCheck());
 $('validate-css').addEventListener('click', () =>
   runCssValidator().catch((e) => setStatus(errorText(e))),
 );

@@ -1,9 +1,29 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { resolve } from 'node:path';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { buildCssBaseline } from './src/baseline/build';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+
+/**
+ * Baselineのデータ（web-features、約5MB）から、CSSの機能だけを取り出したモジュールを作ります。
+ * 拡張機能には取り出した結果だけが入り、Baselineの確認を使うときだけ読み込みます。
+ */
+function cssBaseline(): Plugin {
+  const id = 'virtual:css-baseline';
+  return {
+    name: 'css-baseline',
+    resolveId: (source) => (source === id ? `\0${id}` : undefined),
+    load(loaded) {
+      if (loaded !== `\0${id}`) return undefined;
+      const data = JSON.parse(
+        readFileSync(resolve(root, 'node_modules/web-features/data.json'), 'utf-8'),
+      ) as { features: Record<string, unknown> };
+      return `export default ${JSON.stringify(buildCssBaseline(data))};`;
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => ({
   build: {
@@ -27,6 +47,7 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [
+    cssBaseline(),
     {
       name: 'manifest',
       closeBundle() {
