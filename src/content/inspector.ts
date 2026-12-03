@@ -16,8 +16,10 @@ import {
 import { collectReadingOrder } from './reading';
 import {
   runManualAutomation,
-  runTextResizeTest,
-  runTextSpacingTest,
+  isTextResized,
+  isTextSpacingApplied,
+  setTextResize,
+  setTextSpacing,
   startFocusRecording,
   stopFocusRecording,
 } from './manual-assistant';
@@ -119,10 +121,16 @@ function auditOnce() {
 function listen() {
   chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return;
-    const msg = message as { type: string; selector?: string; title?: string };
+    const msg = message as { type: string; selector?: string; title?: string; on?: boolean };
     switch (msg.type) {
       case 'WAI_PING':
         sendResponse({ ok: true });
+        return;
+      case 'WAI_DISPLAY_STATE':
+        sendResponse({
+          ok: true,
+          data: { resize: isTextResized(), spacing: isTextSpacingApplied() },
+        });
         return;
       case 'WAI_AXE_RULE_TAGS':
         // Lighthouseのアクセシビリティ監査（axe-coreのルール）をWCAGの達成基準に対応づけるために使います。
@@ -150,13 +158,14 @@ function listen() {
       case 'WAI_MANUAL_AUTO':
         sendResponse({ ok: true, data: runManualAutomation() });
         return;
+      // onがtrueなら適用したまま（目視で確認するため）、falseなら元に戻します。
       case 'WAI_TEXT_SPACING':
-        runTextSpacingTest()
+        setTextSpacing(msg.on !== false)
           .then((data) => sendResponse({ ok: true, data }))
           .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
         return true;
       case 'WAI_TEXT_RESIZE':
-        runTextResizeTest()
+        setTextResize(msg.on !== false)
           .then((data) => sendResponse({ ok: true, data }))
           .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
         return true;

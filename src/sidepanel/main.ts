@@ -231,6 +231,7 @@ async function runAudit() {
     // 自動検査と重複するLighthouseの指摘を省くため、表示し直します。
     lighthousePanel.refresh();
     void refreshManualProgress();
+    void syncDisplayState();
     aiPanel.autoTranslate();
     $('audit').textContent = '再検査';
     setStatus(
@@ -991,9 +992,52 @@ function renderManualAutomation(results: ManualAutomationResult[]) {
     }),
   );
 }
-async function runManualAssistant(
-  type: 'WAI_MANUAL_AUTO' | 'WAI_TEXT_SPACING' | 'WAI_TEXT_RESIZE',
-) {
+/** ページの表示を変えて確認する機能（オン・オフで切り替え、オンの間は変更したままにします） */
+const DISPLAY_CHECKS = {
+  spacing: { button: 'text-spacing-test', type: 'WAI_TEXT_SPACING', label: '文字間隔の変更' },
+  resize: { button: 'text-resize-test', type: 'WAI_TEXT_RESIZE', label: '文字サイズ200%' },
+} as const;
+type DisplayCheck = keyof typeof DISPLAY_CHECKS;
+const displayOn: Record<DisplayCheck, boolean> = { spacing: false, resize: false };
+function setDisplayOn(kind: DisplayCheck, on: boolean) {
+  const { button, label } = DISPLAY_CHECKS[kind];
+  displayOn[kind] = on;
+  const el = $(button);
+  el.textContent = on ? `${label}を解除` : label;
+  el.classList.toggle('active', on);
+}
+async function toggleDisplay(kind: DisplayCheck) {
+  const { type, label } = DISPLAY_CHECKS[kind];
+  const on = !displayOn[kind];
+  const response = (await sendToInspector(
+    { type, on },
+    'ページが更新されました。もう一度「ページを検査」を実行してください。',
+  )) as { ok?: boolean; data?: ManualAutomationResult[]; error?: string } | undefined;
+  if (!response) return;
+  if (!response.ok) {
+    $('manual-assistant-status').textContent =
+      `確認に失敗しました: ${response.error ?? '不明なエラー'}`;
+    return;
+  }
+  setDisplayOn(kind, on);
+  if (!on) {
+    $('manual-assistant-status').textContent = `${label}を元に戻しました。`;
+    return;
+  }
+  renderManualAutomation(response.data ?? []);
+  $('manual-assistant-status').textContent =
+    `${label}を適用しました。ページで崩れや重なりを確認し、終わったら「${label}を解除」を押してください。`;
+}
+/** ボタンの表示を、ページ側の実際の状態（適用中かどうか）に合わせます。 */
+async function syncDisplayState() {
+  const response = page
+    ? ((await send({ type: 'WAI_DISPLAY_STATE' }).catch(() => undefined)) as
+        { ok?: boolean; data?: Record<DisplayCheck, boolean> } | undefined)
+    : undefined;
+  for (const kind of Object.keys(DISPLAY_CHECKS) as DisplayCheck[])
+    setDisplayOn(kind, !!response?.data?.[kind]);
+}
+async function runManualAssistant(type: 'WAI_MANUAL_AUTO') {
   const response = (await sendToInspector(
     { type },
     'ページが更新されました。もう一度「ページを検査」を実行してください。',
@@ -1138,6 +1182,7 @@ function resetResults(message: string) {
   fullAudit.reset(true);
   lighthousePanel.reset();
   setStatus(message);
+  void syncDisplayState();
   if (isShown($('manual'))) void renderManual();
   else void refreshManualProgress();
 }
@@ -1213,6 +1258,7 @@ function restoreTabState(state: TabState) {
   $('manual-assistant-status').textContent = state.manualStatus;
   renderValidator();
   render();
+  void syncDisplayState();
   if (isShown($('manual'))) void renderManual();
   else void refreshManualProgress();
 }
@@ -1244,7 +1290,14 @@ async function clearResults() {
     'クリアする',
   );
   if (!confirmed) return;
-  if (page) await send({ type: 'WAI_CLEAR' }).catch(() => undefined);
+  if (page)
+    for (const message of [
+      { type: 'WAI_CLEAR' },
+      // 表示の変更（文字間隔・文字サイズ）も元に戻します。
+      { type: 'WAI_TEXT_SPACING', on: false },
+      { type: 'WAI_TEXT_RESIZE', on: false },
+    ])
+      await send(message).catch(() => undefined);
   if (tabId !== undefined) tabStates.delete(tabId);
   resetResults('検査結果をクリアしました。');
 }
@@ -1612,8 +1665,8 @@ $('validator-target-filter').addEventListener('change', renderValidator);
 $('validator-type-filter').addEventListener('change', renderValidator);
 $('validator-search').addEventListener('input', renderValidator);
 $('manual-auto').addEventListener('click', () => void runManualAssistant('WAI_MANUAL_AUTO'));
-$('text-spacing-test').addEventListener('click', () => void runManualAssistant('WAI_TEXT_SPACING'));
-$('text-resize-test').addEventListener('click', () => void runManualAssistant('WAI_TEXT_RESIZE'));
+$('text-spacing-test').addEventListener('click', () => void toggleDisplay('spacing'));
+$('text-resize-test').addEventListener('click', () => void toggleDisplay('resize'));
 $('focus-start').addEventListener('click', () => void startFocusAssistant());
 $('focus-stop').addEventListener('click', () => void stopFocusAssistant());
 $('json').addEventListener('click', () => {

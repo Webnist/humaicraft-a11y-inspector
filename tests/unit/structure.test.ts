@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { inspectStructure } from '../../src/rules/structure';
 import { inspectStylesheets, viewportOnlyFontSize } from '../../src/rules/stylesheets';
-import { runTextResizeTest } from '../../src/content/manual-assistant';
+import {
+  isTextResized,
+  isTextSpacingApplied,
+  runTextResizeTest,
+  setTextResize,
+  setTextSpacing,
+} from '../../src/content/manual-assistant';
 
 const ids = (body: string) => {
   document.body.innerHTML = body;
@@ -103,5 +109,31 @@ describe('1.4.4 テキストのサイズ変更', () => {
     expect(p.style.getPropertyValue('font-size')).toBe('14px');
     expect(p.style.getPropertyPriority('font-size')).toBe('important');
     expect(document.querySelector('span')!.getAttribute('style')).toBeFalsy();
+  });
+  it('文字サイズ200%をオンにすると変更したままにし、オフで元に戻す', async () => {
+    document.body.innerHTML = '<p style="font-size: 14px !important">本文</p><span>注記</span>';
+    const results = await setTextResize(true);
+    expect(results.map((result) => result.id)).toContain('text-resize-clip');
+    expect(isTextResized()).toBe(true);
+    const p = document.querySelector('p')!;
+    expect(p.style.getPropertyValue('font-size')).toBe('28px');
+    // もう一度オンにしても二重に拡大しない（元に戻してから適用し直す）
+    await setTextResize(true);
+    expect(p.style.getPropertyValue('font-size')).toBe('28px');
+    expect(await setTextResize(false)).toEqual([]);
+    expect(isTextResized()).toBe(false);
+    expect(p.style.getPropertyValue('font-size')).toBe('14px');
+    expect(p.style.getPropertyPriority('font-size')).toBe('important');
+    expect(document.querySelector('span')!.getAttribute('style')).toBeFalsy();
+  });
+  it('文字間隔の変更をオンにすると適用したままにし、オフで取り除く', async () => {
+    document.body.innerHTML = '<p>本文</p>';
+    const results = await setTextSpacing(true);
+    expect(results[0]).toMatchObject({ id: 'text-spacing' });
+    expect(isTextSpacingApplied()).toBe(true);
+    await setTextSpacing(true);
+    expect(document.querySelectorAll('#__wai_text_spacing__')).toHaveLength(1);
+    await setTextSpacing(false);
+    expect(isTextSpacingApplied()).toBe(false);
   });
 });

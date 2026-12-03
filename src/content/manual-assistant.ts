@@ -154,21 +154,24 @@ function clippedElements(): Set<HTMLElement> {
   );
 }
 
-export async function runTextSpacingTest(): Promise<ManualAutomationResult[]> {
+/** 文字間隔の変更を適用中ならtrue（ボタンの表示をページの状態に合わせるため）。 */
+export const isTextSpacingApplied = () => !!document.getElementById(TEXT_SPACING_STYLE_ID);
+
+/**
+ * 1.4.12 テキストの間隔: 文字間隔の変更を適用し、新たに切れる要素を検出します。
+ * onがtrueなら適用したままにし（目視で確認できるように）、falseなら元に戻します。
+ */
+export async function setTextSpacing(on: boolean): Promise<ManualAutomationResult[]> {
   document.getElementById(TEXT_SPACING_STYLE_ID)?.remove();
+  if (!on) return [];
   // 変更前から切れている要素（カルーセル等）は除外し、変更によって新たに切れた要素だけを数えます。
   const before = clippedElements();
   const style = document.createElement('style');
   style.id = TEXT_SPACING_STYLE_ID;
   style.textContent = TEXT_SPACING_CSS;
   document.documentElement.append(style);
-  let clipped: HTMLElement[];
-  try {
-    await nextFrame();
-    clipped = Array.from(clippedElements()).filter((element) => !before.has(element));
-  } finally {
-    style.remove();
-  }
+  await nextFrame();
+  const clipped = Array.from(clippedElements()).filter((element) => !before.has(element));
   return [
     {
       id: 'text-spacing',
@@ -180,6 +183,15 @@ export async function runTextSpacingTest(): Promise<ManualAutomationResult[]> {
       selector: clipped[0] ? uniqueSelector(clipped[0]) : undefined,
     },
   ];
+}
+
+/** 文字間隔を変更して検出し、すぐ元に戻します。 */
+export async function runTextSpacingTest(): Promise<ManualAutomationResult[]> {
+  try {
+    return await setTextSpacing(true);
+  } finally {
+    await setTextSpacing(false);
+  }
 }
 
 /** 内容が要素の枠からはみ出している要素（overflow: visibleで高さが固定されている場合など）。 */
@@ -196,11 +208,34 @@ function overflowingElements(): Set<HTMLElement> {
 const hasHorizontalScroll = () =>
   document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
 
+interface ResizedStyle {
+  el: HTMLElement | SVGElement;
+  value: string;
+  priority: string;
+}
+/** 文字サイズを変更した要素と、変更前のインラインスタイル（元に戻すため） */
+let resized: ResizedStyle[] | null = null;
+
+/** 文字サイズの変更を適用中ならtrue。 */
+export const isTextResized = () => resized !== null;
+
+/** 文字サイズの変更を元に戻します。 */
+export function restoreTextResize() {
+  for (const { el, value, priority } of resized ?? []) {
+    if (value) el.style.setProperty('font-size', value, priority);
+    else el.style.removeProperty('font-size');
+  }
+  resized = null;
+}
+
 /**
- * 1.4.4 テキストのサイズ変更: すべての要素の文字サイズを一時的に2倍にし、
- * 新たに切れる・はみ出す要素を検出します。終了後は元のスタイルに戻します。
+ * 1.4.4 テキストのサイズ変更: すべての要素の文字サイズを2倍にし、
+ * 新たに切れる・はみ出す要素を検出します。onがtrueなら変更したままにし（目視で確認できるように）、
+ * falseなら元のスタイルに戻します。適用後に追加された要素は対象になりません。
  */
-export async function runTextResizeTest(scale = 2): Promise<ManualAutomationResult[]> {
+export async function setTextResize(on: boolean, scale = 2): Promise<ManualAutomationResult[]> {
+  restoreTextResize();
+  if (!on) return [];
   const beforeClipped = clippedElements();
   const beforeOverflow = overflowingElements();
   const scrolledBefore = hasHorizontalScroll();
@@ -214,24 +249,33 @@ export async function runTextResizeTest(scale = 2): Promise<ManualAutomationResu
       priority: el.style.getPropertyPriority('font-size'),
     }))
     .filter(({ size }) => size > 0);
-  let clipped: HTMLElement[] = [];
-  let overflowing: HTMLElement[] = [];
-  let scrolled = false;
+  resized = targets.map(({ el, value, priority }) => ({ el, value, priority }));
+  for (const { el, size } of targets)
+    el.style.setProperty('font-size', `${size * scale}px`, 'important');
+  await nextFrame();
+  const clipped = Array.from(clippedElements()).filter((element) => !beforeClipped.has(element));
+  const overflowing = Array.from(overflowingElements()).filter(
+    (element) => !beforeOverflow.has(element) && !clipped.includes(element),
+  );
+  const scrolled = !scrolledBefore && hasHorizontalScroll();
+  return textResizeResults(scale, clipped, overflowing, scrolled);
+}
+
+/** 文字サイズを変更して検出し、すぐ元に戻します。 */
+export async function runTextResizeTest(scale = 2): Promise<ManualAutomationResult[]> {
   try {
-    for (const { el, size } of targets)
-      el.style.setProperty('font-size', `${size * scale}px`, 'important');
-    await nextFrame();
-    clipped = Array.from(clippedElements()).filter((element) => !beforeClipped.has(element));
-    overflowing = Array.from(overflowingElements()).filter(
-      (element) => !beforeOverflow.has(element) && !clipped.includes(element),
-    );
-    scrolled = !scrolledBefore && hasHorizontalScroll();
+    return await setTextResize(true, scale);
   } finally {
-    for (const { el, value, priority } of targets) {
-      if (value) el.style.setProperty('font-size', value, priority);
-      else el.style.removeProperty('font-size');
-    }
+    restoreTextResize();
   }
+}
+
+function textResizeResults(
+  scale: number,
+  clipped: HTMLElement[],
+  overflowing: HTMLElement[],
+  scrolled: boolean,
+): ManualAutomationResult[] {
   const percent = `${Math.round(scale * 100)}%`;
   const results: ManualAutomationResult[] = [
     {

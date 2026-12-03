@@ -1091,3 +1091,11 @@ dialog h2 {
   font-size: 0.8571rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* 表示の変更（文字間隔・文字サイズ）を適用中のボタン */
+button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
