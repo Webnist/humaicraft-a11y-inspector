@@ -16,6 +16,7 @@ import {
   type Settings,
 } from '../storage/settings';
 import { validateHtml } from '../validator/client';
+import { cssContext, formatCss, isMinifiedCss } from '../validator/format-css';
 import {
   classifyMessage,
   CLASS_LABELS,
@@ -73,6 +74,8 @@ const hiddenNote = (all: AuditResult[]) => {
 let tabId: number | undefined;
 let page: PageAudit | null = null;
 let validator: ValidatorRun[] = [];
+/** 検査したCSSの本文（出どころの表示名→本文。minifyされたものは整形済み） */
+let cssTexts = new Map<string, string>();
 let settings: Settings;
 const requestedTargetTabId = Number(new URLSearchParams(location.search).get('targetTabId'));
 const fixedTarget = Number.isInteger(requestedTargetTabId) && requestedTargetTabId > 0;
@@ -579,6 +582,9 @@ function renderValidator() {
                 text('span', `${message.firstLine ?? '-'}行目:${message.firstColumn ?? '-'}文字目`),
               );
               if (message.extract) li.append(text('pre', message.extract));
+              const source = run.source && cssTexts.get(run.source);
+              if (run.source && source && message.firstLine)
+                li.append(cssSourceView(run.source, source, message.firstLine));
               return li;
             }),
           );
@@ -921,12 +927,47 @@ async function collectCssSources(extraOrigins: string[] = []) {
     setBusy(false);
   }
   sources.push(...(inline.data ?? []));
-  return { sources, skipped };
+  // minifyされたCSSは、行番号から場所を探せるよう整形してから検査します。
+  let formatted = 0;
+  for (const source of sources) {
+    if (!isMinifiedCss(source.text)) continue;
+    source.text = formatCss(source.text);
+    source.label = `${source.label}（整形済み）`;
+    formatted += 1;
+  }
+  for (const source of sources) cssTexts.set(source.label, source.text);
+  return { sources, skipped, formatted };
+}
+const formattedNote = (count: number) =>
+  count ? `minifyされたCSS ${count}件は整形してから検査しました（行番号は整形後のものです）。` : '';
+/** CSSの該当行の前後を表示し、整形したCSS全体を開けるようにします。 */
+function cssSourceView(label: string, source: string, line: number) {
+  const details = document.createElement('details');
+  details.className = 'css-context';
+  details.append(text('summary', `CSSの${line}行目の前後を見る`));
+  details.addEventListener(
+    'toggle',
+    () => {
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = 'CSS全体を新しいタブで開く';
+      open.addEventListener('click', () => {
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/plain;charset=utf-8' }));
+        void chrome.tabs.create({ url });
+        // 開いたタブが読み込むまで待ってから解放します。
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      });
+      details.append(text('pre', cssContext(source, line)), open);
+      open.setAttribute('aria-label', `${label}の全体を新しいタブで開く`);
+    },
+    { once: true },
+  );
+  return details;
 }
 async function runCssValidator() {
   const collected = await collectCssSources([CSS_VALIDATOR_ORIGIN]);
   if (!collected) return;
-  const { sources, skipped } = collected;
+  const { sources, skipped, formatted } = collected;
   const sendable = sources.filter((source) => {
     if (source.text.length <= CSS_SIZE_LIMIT) return true;
     skipped.push(`${source.label}（${source.text.length.toLocaleString()}文字のため送信しません）`);
@@ -960,6 +1001,7 @@ async function runCssValidator() {
           target: 'css',
           engine: 'w3c',
           label: `CSS: ${source.label}`,
+          source: source.label,
           characters: source.text.length,
           removed: 0,
           messages: response.messages,
@@ -976,7 +1018,7 @@ async function runCssValidator() {
     $<HTMLSelectElement>('validator-target-filter').value = 'css';
     renderValidator();
     setStatus(
-      `W3C CSS検査が完了しました。${runs.length}件のCSSを検査しました。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+      `W3C CSS検査が完了しました。${runs.length}件のCSSを検査しました。${formattedNote(formatted)}${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
     );
     aiPanel.autoTranslate();
   } finally {
@@ -987,7 +1029,7 @@ async function runCssValidator() {
 async function runLocalCssValidator() {
   const collected = await collectCssSources();
   if (!collected) return;
-  const { sources, skipped } = collected;
+  const { sources, skipped, formatted } = collected;
   if (!sources.length)
     return setStatus(
       `検査できるCSSがありません。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
@@ -1001,6 +1043,7 @@ async function runLocalCssValidator() {
       target: 'css',
       engine: 'local',
       label: `CSS（ローカル）: ${source.label}`,
+      source: source.label,
       characters: source.text.length,
       removed: 0,
       messages: validateCssLocally(source.text),
@@ -1013,7 +1056,7 @@ async function runLocalCssValidator() {
     renderValidator();
     const count = runs.reduce((sum, run) => sum + run.messages.length, 0);
     setStatus(
-      `CSS ${runs.length}件をローカルで検査し、${count}件の指摘がありました（このブラウザが受け付ける書き方は除いています）。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+      `CSS ${runs.length}件をローカルで検査し、${count}件の指摘がありました（このブラウザが受け付ける書き方は除いています）。${formattedNote(formatted)}${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
     );
   } catch (error) {
     setStatus(`ローカルCSS検査に失敗しました: ${errorText(error)}`);
@@ -1022,12 +1065,12 @@ async function runLocalCssValidator() {
   }
 }
 
-// ---- Baseline（CSS） ----
+// ---- Baseline（HTML・CSS） ----
 type BaselineModule = typeof import('../baseline/usage');
 type BaselineUsages = Awaited<ReturnType<BaselineModule['resolveUsages']>>;
 let baselineUsages: BaselineUsages | null = null;
 let baselineModule: BaselineModule | null = null;
-let baselineData: import('../baseline/build').CssBaselineData | null = null;
+let baselineData: import('../baseline/build').BaselineData | null = null;
 function baselineTarget(): import('../baseline/usage').BaselineTarget {
   const mode = settings?.baselineMode ?? 'high';
   if (mode === 'date')
@@ -1041,7 +1084,10 @@ function renderBaseline() {
   if (!baselineUsages || !baselineModule || !baselineData) return;
   const { summarizeBaseline, LEVEL_LABELS } = baselineModule;
   const target = baselineTarget();
-  const all = summarizeBaseline(baselineUsages, baselineData, target);
+  const kind = $<HTMLSelectElement>('baseline-kind').value;
+  const all = summarizeBaseline(baselineUsages, baselineData, target).filter(
+    (summary) => !kind || summary.kind === kind,
+  );
   const onlyFailing = $<HTMLSelectElement>('baseline-show').value === 'fail';
   const shown = onlyFailing ? all.filter((summary) => !summary.meets) : all;
   const failing = all.filter((summary) => !summary.meets).length;
@@ -1070,7 +1116,7 @@ function renderBaseline() {
         text('span', LEVEL_LABELS[summary.level], 'badge'),
         text('span', `${summary.usages[0].label}（${summary.feature}）`, 'group-title'),
         ...(summary.meets ? [] : [classChip('a11y', '基準外')]),
-        text('span', `${summary.usages.length}箇所`, 'group-count'),
+        text('span', `${summary.total}箇所`, 'group-count'),
       ],
       body: () => {
         const nodes: HTMLElement[] = [
@@ -1095,17 +1141,28 @@ function renderBaseline() {
         const list = document.createElement('ol');
         list.className = 'instances';
         list.append(
-          ...summary.usages
-            .slice(0, 20)
-            .map((usage) =>
-              text(
-                'li',
-                `${usage.source}${usage.line ? ` ${usage.line}行目` : ''}: ${usage.label}`,
-              ),
-            ),
+          ...summary.usages.slice(0, 20).map((usage) => {
+            const li = text(
+              'li',
+              `${usage.source}${usage.line ? ` ${usage.line}行目` : ''}: ${usage.label}${usage.count && usage.count > 1 ? `（${usage.count}箇所）` : ''}`,
+            );
+            const source = cssTexts.get(usage.source);
+            if (source && usage.line) li.append(cssSourceView(usage.source, source, usage.line));
+            if (usage.selector) {
+              const show = document.createElement('button');
+              show.type = 'button';
+              show.className = 'link-button';
+              show.textContent = 'ページで表示';
+              show.setAttribute('aria-label', `${usage.label}の最初の要素をページで表示`);
+              const selector = usage.selector;
+              show.addEventListener('click', () => void showTarget(selector, usage.label));
+              li.append(' ', show);
+            }
+            return li;
+          }),
         );
         if (summary.usages.length > 20)
-          list.append(text('li', `ほか${summary.usages.length - 20}箇所`));
+          list.append(text('li', `ほか${summary.usages.length - 20}件`));
         nodes.push(list);
         return nodes;
       },
@@ -1118,29 +1175,37 @@ function renderBaseline() {
     },
   );
 }
-/** ページのCSSで使っている機能のBaselineを確認します。 */
+/** ページのHTML（現在のDOM）とCSSで使っている機能のBaselineを確認します。 */
 async function runBaselineCheck() {
   const collected = await collectCssSources();
   if (!collected) return;
-  const { sources, skipped } = collected;
+  const { sources, skipped, formatted } = collected;
+  const html = (await sendToInspector(
+    { type: 'WAI_COLLECT_HTML_USAGE' },
+    'ページが更新されました。もう一度検査してください。',
+  )) as { ok: boolean; data?: import('../content/html-usage').HtmlUsage[] } | undefined;
+  if (!html?.ok) return;
   setBusy(true);
-  setStatus('CSSで使っている機能のBaselineを確認しています…');
+  setStatus('HTMLとCSSで使っている機能のBaselineを確認しています…');
   try {
     // css-treeとBaselineのデータは大きいため、使うときだけ読み込みます。
     const [module, data] = await Promise.all([
       import('../baseline/usage'),
-      import('virtual:css-baseline').then((loaded) => loaded.default),
+      import('virtual:baseline').then((loaded) => loaded.default),
     ]);
     baselineModule = module;
     baselineData = data;
     baselineUsages = module.resolveUsages(
-      sources.flatMap((source) => module.collectCssCandidates(source.text, source.label)),
+      [
+        ...module.htmlCandidates(html.data ?? []),
+        ...sources.flatMap((source) => module.collectCssCandidates(source.text, source.label)),
+      ],
       data,
     );
     renderBaseline();
     $('baseline').scrollIntoView({ block: 'start' });
     setStatus(
-      `CSS ${sources.length}件で使っている機能のBaselineを確認しました。${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
+      `HTML（現在のDOM）とCSS ${sources.length}件で使っている機能のBaselineを確認しました。${formattedNote(formatted)}${skipped.length ? `対象外: ${skipped.join('、')}` : ''}`,
     );
   } catch (error) {
     setStatus(`Baselineを確認できませんでした: ${errorText(error)}`);
@@ -1167,6 +1232,7 @@ function setupBaselineSettings() {
   mode.addEventListener('change', save);
   month.addEventListener('change', save);
   $('baseline-show').addEventListener('change', renderBaseline);
+  $('baseline-kind').addEventListener('change', renderBaseline);
 }
 type ManualState = Record<string, { status: string; memo: string }>;
 const manualKey = () => `manual:${page?.url || $('page-url').textContent}`;
@@ -1451,6 +1517,7 @@ function setupTabs() {
 function resetResults(message: string) {
   page = null;
   validator = [];
+  cssTexts = new Map();
   baselineUsages = null;
   renderBaseline();
   manualAutomation = [];
@@ -1501,6 +1568,7 @@ interface TabState {
   fullAudit?: FullAuditSnapshot;
   lighthouse?: LighthouseSnapshot;
   baseline?: BaselineUsages | null;
+  cssTexts?: Map<string, string>;
 }
 /** タブごとの検査結果（サイドパネルを閉じるまで保持します） */
 const tabStates = new Map<number, TabState>();
@@ -1522,6 +1590,7 @@ function saveTabState() {
     fullAudit: fullAudit.snapshot(),
     lighthouse,
     baseline: baselineUsages,
+    cssTexts,
   });
 }
 /**
@@ -1552,6 +1621,7 @@ function restoreTabState(state: TabState) {
   page = state.page;
   validator = state.validator;
   baselineUsages = state.baseline ?? null;
+  cssTexts = state.cssTexts ?? new Map();
   renderBaseline();
   if (focusRecording) setFocusRecording(false);
   $('audit').textContent = '再検査';

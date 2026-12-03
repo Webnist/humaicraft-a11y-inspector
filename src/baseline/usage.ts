@@ -1,7 +1,8 @@
 import { parse, walk, type CssNode, type WalkContext } from 'css-tree';
-import type { BaselineLevel, CssBaselineData } from './build';
+import type { HtmlUsage } from '../content/html-usage';
+import type { BaselineData, BaselineLevel } from './build';
 
-/** ページのCSSで使われている機能の候補（BCDのキーの候補と、表示名・場所） */
+/** ページで使われている機能の候補（BCDのキーの候補と、表示名・場所） */
 interface Candidate {
   keys: string[];
   /** 関数名（css.types.*の末尾で探します） */
@@ -9,6 +10,10 @@ interface Candidate {
   label: string;
   source: string;
   line?: number;
+  /** 使われている箇所の数（HTMLは要素ごとに数えずに集計済みです） */
+  count?: number;
+  /** HTMLの要素のセレクター（ハイライト用） */
+  selector?: string;
 }
 
 export interface BaselineUsage {
@@ -16,6 +21,36 @@ export interface BaselineUsage {
   label: string;
   source: string;
   line?: number;
+  count?: number;
+  selector?: string;
+}
+
+/** HTMLの使用状況の出どころの表示名 */
+export const HTML_SOURCE = 'HTML（現在のDOM）';
+
+/** ページの要素・属性・属性値を、BCDのキーの候補にします。 */
+export function htmlCandidates(usages: HtmlUsage[]): Candidate[] {
+  return usages.map(({ element, attribute, value, count, selector }) => {
+    const base = { source: HTML_SOURCE, count, selector };
+    if (!attribute) return { ...base, keys: [`html.elements.${element}`], label: `<${element}>` };
+    if (!value)
+      return {
+        ...base,
+        keys: [`html.elements.${element}.${attribute}`, `html.global_attributes.${attribute}`],
+        label: `<${element} ${attribute}>`,
+      };
+    return {
+      ...base,
+      keys:
+        element === 'input' && attribute === 'type'
+          ? [`html.elements.input.type_${value}`]
+          : [
+              `html.elements.${element}.${attribute}.${value}`,
+              `html.global_attributes.${attribute}.${value}`,
+            ],
+      label: `<${element} ${attribute}="${value}">`,
+    };
+  });
 }
 
 /** CSSから、使われているプロパティ・値のキーワード・セレクター・@規則・関数を取り出します。 */
@@ -97,7 +132,7 @@ export function collectCssCandidates(text: string, source: string): Candidate[] 
 }
 
 /** css.types.* の末尾（関数名）から、キーを引くための索引を作ります。 */
-function functionIndex(data: CssBaselineData) {
+function functionIndex(data: BaselineData) {
   const index = new Map<string, string>();
   for (const key of Object.keys(data.keys)) {
     if (!key.startsWith('css.types.')) continue;
@@ -110,15 +145,23 @@ function functionIndex(data: CssBaselineData) {
 }
 
 /** 候補を、Baselineのデータにあるキーに対応づけます。データにないもの（一般的な値など）は除きます。 */
-export function resolveUsages(candidates: Candidate[], data: CssBaselineData): BaselineUsage[] {
+export function resolveUsages(candidates: Candidate[], data: BaselineData): BaselineUsage[] {
   const functions = functionIndex(data);
   const out: BaselineUsage[] = [];
   for (const candidate of candidates) {
     const key = candidate.fn
       ? functions.get(candidate.fn)
       : candidate.keys.find((value) => value in data.keys);
-    if (key)
-      out.push({ key, label: candidate.label, source: candidate.source, line: candidate.line });
+    if (!key) continue;
+    const { label, source, line, count, selector } = candidate;
+    out.push({
+      key,
+      label,
+      source,
+      ...(line ? { line } : {}),
+      ...(count ? { count } : {}),
+      ...(selector ? { selector } : {}),
+    });
   }
   return out;
 }
@@ -146,7 +189,7 @@ export function endOfMonth(month: string) {
 }
 
 export function meetsTarget(
-  [, level, low]: CssBaselineData['keys'][string],
+  [, level, low]: BaselineData['keys'][string],
   target: BaselineTarget,
 ): boolean {
   if (target.mode === 'high') return level === 2;
@@ -162,13 +205,17 @@ export interface BaselineFeatureSummary {
   low: string;
   high: string;
   meets: boolean;
+  /** HTMLかCSSか */
+  kind: 'html' | 'css';
+  /** 使われている箇所の合計 */
+  total: number;
   usages: BaselineUsage[];
 }
 
 /** 使われている機能を、BCDのキーごとにまとめて基準と照らし合わせます。基準を満たさないもの・状態の低いもの順。 */
 export function summarizeBaseline(
   usages: BaselineUsage[],
-  data: CssBaselineData,
+  data: BaselineData,
   target: BaselineTarget,
 ): BaselineFeatureSummary[] {
   const byKey = new Map<string, BaselineFeatureSummary>();
@@ -178,6 +225,7 @@ export function summarizeBaseline(
     const existing = byKey.get(usage.key);
     if (existing) {
       existing.usages.push(usage);
+      existing.total += usage.count ?? 1;
       continue;
     }
     const [featureIndex, level, low, high] = entry;
@@ -190,11 +238,12 @@ export function summarizeBaseline(
       low,
       high,
       meets: meetsTarget(entry, target),
+      kind: usage.key.startsWith('html.') ? 'html' : 'css',
+      total: usage.count ?? 1,
       usages: [usage],
     });
   }
   return [...byKey.values()].sort(
-    (a, b) =>
-      Number(a.meets) - Number(b.meets) || a.level - b.level || b.usages.length - a.usages.length,
+    (a, b) => Number(a.meets) - Number(b.meets) || a.level - b.level || b.total - a.total,
   );
 }

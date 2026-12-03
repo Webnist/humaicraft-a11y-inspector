@@ -13,6 +13,7 @@ import {
   collectLinks,
   collectStylesheetLinks,
 } from './collectors';
+import { collectHtmlUsage } from './html-usage';
 import { collectReadingOrder } from './reading';
 import {
   runManualAutomation,
@@ -207,6 +208,9 @@ function listen() {
         return;
       case 'WAI_COLLECT_CSS':
         sendResponse({ ok: true, data: collectInlineStyles() });
+        return;
+      case 'WAI_COLLECT_HTML_USAGE':
+        sendResponse({ ok: true, data: collectHtmlUsage() });
         return;
       case 'WAI_FOCUS_STOP':
         sendResponse({ ok: true, data: stopFocusRecording() });

@@ -19,6 +19,8 @@ export interface ValidatorRun extends ValidatorResponse {
   /** CSSの検査方法（W3Cの検証サービス、または拡張機能の中での検査） */
   engine?: 'w3c' | 'local';
   label: string;
+  /** 検査したCSSの出どころ（本文を引くための表示名） */
+  source?: string;
   characters: number;
   removed: number;
 }

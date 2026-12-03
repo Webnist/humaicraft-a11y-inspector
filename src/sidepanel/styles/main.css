@@ -688,6 +688,22 @@ dd {
 }
 
 /* W3C検査 */
+.css-context {
+  margin-top: 4px;
+}
+.css-context > summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.9286rem;
+}
+.css-context pre {
+  overflow-x: auto;
+  white-space: pre;
+}
+.css-context button {
+  font-size: 0.9286rem;
+  padding: 4px 9px;
+}
 .validator {
   border-bottom: 1px solid var(--border);
   padding: 9px 0;
