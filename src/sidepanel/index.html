@@ -7,7 +7,12 @@
   </head>
   <body>
     <header class="app-header">
-      <h1>Humaicraft A11y Inspector</h1>
+      <div class="header-top">
+        <h1>Humaicraft A11y Inspector</h1>
+        <button id="help-open" type="button" class="link-button" aria-haspopup="dialog">
+          使い方
+        </button>
+      </div>
       <div class="target">
         <p id="page-title" class="page-title">検査対象を取得中…</p>
         <p class="url" id="page-url"></p>
@@ -95,6 +100,11 @@
             </li>
           </ol>
           <p class="hint">自動検査とAIだけではWCAGへの準拠を保証できません。</p>
+          <p>
+            <button id="help-open-overview" type="button" class="link-button">
+              画面ごとの詳しい使い方を見る
+            </button>
+          </p>
         </div>
         <div id="overview-body" hidden>
           <h2>検査結果の概要</h2>
@@ -612,6 +622,147 @@
         </section>
       </section>
     </main>
+    <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
+      <div class="help-header">
+        <h2 id="help-title">使い方</h2>
+        <form method="dialog"><button type="submit">閉じる</button></form>
+      </div>
+      <p class="hint">
+        項目を開くと説明を表示します。Escキーでも閉じられます。自動検査とAIは問題の候補を示すもので、WCAGへの準拠は人が最終的に判断します。
+      </p>
+      <details open>
+        <summary>基本の流れ</summary>
+        <ol>
+          <li>検査したいページのタブを開き、ヘッダーの「ページを検査」を押します。</li>
+          <li>
+            「概要」で重大度ごとの件数と「次にやること」を確認します。件数を押すと該当する指摘を開きます。
+          </li>
+          <li>「指摘」で候補を確認し、「表示」で該当する要素をページ上でハイライトします。</li>
+          <li>
+            AIを使える場合は「AI」の「AI総合検査」で、AIによる確認を加えてWCAGの達成基準ごとに整理します。
+          </li>
+          <li>
+            「確認作業」の手動確認と読み上げ確認で、自動では判断できない項目を人が確認します。
+          </li>
+          <li>
+            「概要」の「JSON出力」「CSV出力」、またはAI総合検査の「Markdownで保存」で結果を保存します。
+          </li>
+        </ol>
+      </details>
+      <details>
+        <summary>ヘッダーのボタン</summary>
+        <dl>
+          <dt>ページを検査／再検査</dt>
+          <dd>axe-coreと独自ルール（文書構造・フォーム・リンク・CSSなど）で自動検査します。</dd>
+          <dt>ハイライトを解除</dt>
+          <dd>ページ上のハイライトを消します。</dd>
+          <dt>結果をクリア</dt>
+          <dd>
+            表示中のタブの検査結果を消し、文字間隔・文字サイズ200%・拡大200%の確認も元に戻します。
+          </dd>
+        </dl>
+      </details>
+      <details>
+        <summary>指摘（自動検査の結果）</summary>
+        <dl>
+          <dt>アクセシビリティ</dt>
+          <dd>
+            axe-coreの結果です。同じルールの指摘はまとめて表示し、開くと箇所ごとの詳細・修正の参考・WCAGの達成基準を確認できます。誤検出と判断したルールは「除外」で以後表示しないようにできます（設定で解除できます）。
+          </dd>
+          <dt>文書構造</dt>
+          <dd>
+            見出しの階層、ランドマーク、フォームのラベル、文字サイズ（1.4.4）に関わるCSSなどの独自ルールの結果と、見出し・ランドマークの一覧です。
+          </dd>
+          <dt>HTML・CSS</dt>
+          <dd>
+            W3Cの検査サービスでHTML・CSSを検査します（送信前に確認し、HTMLはフォーム値やトークンを除去します）。「CSSをローカルで検査」は外部へ送信せずに拡張機能の中で検査します。結果は「アクセシビリティに影響しうる」「誤検出の可能性」「文法のみ」に分類し、初期表示はエラーだけです。minifyされたCSSは整形してから検査し、「CSSの◯行目の前後を見る」で該当箇所を確認できます。
+          </dd>
+          <dt>Baseline</dt>
+          <dd>
+            「Baselineを確認」で、ページのHTML（要素・属性）とCSSで使っている機能が主要ブラウザでどこまで使えるかを確認します。基準は「広く利用可能」「新しく利用可能」「年月を指定」から選べます。
+          </dd>
+          <dt>Lighthouse</dt>
+          <dd>
+            公開ページはPageSpeed
+            Insights（Googleのサーバーで実行）で検査できます。ローカル環境やログインが必要なページは、DevToolsのLighthouseで保存したJSONを読み込んでください。axe-coreと重複する指摘は除いて表示します。
+          </dd>
+        </dl>
+      </details>
+      <details>
+        <summary>確認作業（人による確認）</summary>
+        <dl>
+          <dt>手動確認</dt>
+          <dd>
+            自動では判断できない項目のチェックリストです。結果とメモはページごとにこのブラウザへ保存されます。「安全な自動確認」はページを変更しない範囲で確認の材料を集めます。
+          </dd>
+          <dt>文字間隔の変更・文字サイズ200%・拡大200%</dt>
+          <dd>
+            押すとページに適用され、もう一度押すと元に戻ります（オン・オフ）。文字の欠け・重なり・はみ出しがないかを目で確認してください。「拡大200%」はブラウザのズームを使い、WCAG
+            1.4.4（テキストのサイズ変更）の確認に向いています。
+          </dd>
+          <dt>フォーカス順の記録</dt>
+          <dd>
+            「記録を開始」の後にページをTabキーで操作し、「終了して表示」でフォーカスが移った順序を確認します。
+          </dd>
+          <dt>読み上げ確認</dt>
+          <dd>
+            スクリーンリーダーに近い読み上げ内容を作成し、再生・コピーできます。見た目の順序と読み上げの順序の食い違いも表示します。
+          </dd>
+        </dl>
+      </details>
+      <details>
+        <summary>AI</summary>
+        <dl>
+          <dt>使うAI</dt>
+          <dd>
+            「設定」の「AI」で選びます。Chrome組み込みAI（Gemini
+            Nano）は端末内で処理します。Claude・Gemini API・OpenAI
+            APIはAPIキーが必要で、ページの内容や画像を各社のサーバーへ送信します（送信前に確認します）。ローカルLLMはOllamaなどのOpenAI互換APIを使います。
+          </dd>
+          <dt>AI総合検査</dt>
+          <dd>
+            自動検査・画像のalt・リンクと見出し・言語指定・Lighthouseの結果をまとめ、WCAGの達成基準ごとに整理します。実行中は進み具合を表示します。実行中に別のタブへ切り替えると、中止するか続けるかを確認します。
+          </dd>
+          <dt>個別のAI確認</dt>
+          <dd>
+            画像のalt、リンク・見出し、言語指定を個別に確認します。英語のメッセージの翻訳もできます。
+          </dd>
+        </dl>
+      </details>
+      <details>
+        <summary>設定</summary>
+        <dl>
+          <dt>表示</dt>
+          <dd>サイドパネルの文字サイズを変更できます。</dd>
+          <dt>W3C検査</dt>
+          <dd>
+            検査サービスの送信先、検査するHTML（現在のDOM・配信HTML）、送信前の確認と除去する内容を設定します。
+          </dd>
+          <dt>PageSpeed Insights</dt>
+          <dd>APIキー（任意）と、検査する端末を設定します。</dd>
+          <dt>AI</dt>
+          <dd>
+            使うAI、APIキー、モデル、送信前の確認を設定します。APIキーはこのブラウザの中にだけ保存します。
+          </dd>
+          <dt>除外ルール</dt>
+          <dd>表示しないルールを追加・解除します。</dd>
+        </dl>
+      </details>
+      <details>
+        <summary>タブごとの結果と注意点</summary>
+        <ul>
+          <li>
+            検査結果はブラウザのタブごとに保持され、タブを切り替えると、そのタブの結果に切り替わります（サイドパネルを閉じると消えます）。
+          </li>
+          <li>ページを移動・再読み込みしたときは、もう一度「ページを検査」を実行してください。</li>
+          <li>iframe内やShadow DOM内の要素は、ハイライトできないことがあります。</li>
+          <li>
+            外部へ送信するのは、W3C検査・PageSpeed
+            Insights・クラウドのAIを使ったときだけです。いずれも送信前に確認できます。
+          </li>
+        </ul>
+      </details>
+    </dialog>
     <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
       <h2 id="confirm-title">W3C Validatorへ送信しますか？</h2>
       <p id="confirm-message"></p>

@@ -2040,6 +2040,9 @@ $('validate-translate').addEventListener('click', async () => {
 });
 $('validate').addEventListener('click', () => runValidator().catch((e) => setStatus(errorText(e))));
 $('validate-css-local').addEventListener('click', () => void runLocalCssValidator());
+const openHelp = () => $<HTMLDialogElement>('help-dialog').showModal();
+$('help-open').addEventListener('click', openHelp);
+$('help-open-overview').addEventListener('click', openHelp);
 $('baseline-check').addEventListener('click', () => void runBaselineCheck());
 $('validate-css').addEventListener('click', () =>
   runCssValidator().catch((e) => setStatus(errorText(e))),
